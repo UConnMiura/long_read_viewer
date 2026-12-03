@@ -6,6 +6,12 @@ This browser provides functionality that IGV distributions and the UCSC Genome B
 
 It opens with a small bundled direct RNA-seq demo at one gene locus.
 
+## Acknowledgments
+
+Long Read Viewer uses IGV.js for genome navigation, track rendering, and interaction with aligned reads and annotations. We thank the Integrative Genomics Viewer team and contributors for developing and maintaining the library. [Integrative Genomics Viewer project](https://igv.org/)
+
+Robinson JT, Thorvaldsdottir H, Turner D, Mesirov JP. “igv.js: an embeddable JavaScript implementation of the Integrative Genomics Viewer (IGV).” *Bioinformatics*. 2023, 39(1), btac830. [doi:10.1093/bioinformatics/btac830](https://doi.org/10.1093/bioinformatics/btac830)
+
 ## GitHub Pages
 
 The [hosted viewer](https://uconnmiura.github.io/long_read_viewer/) opens at **Load Data**. Select your BAM, its index, and an optional GTF. For clickable 3′ UTRs, also select a matching [BED12 and PAS TSV](#3-utr-catalog-downloads-and-format). The lab demo and catalog are available in the private repository. Custom hg38 and dm6 datasets use the online UCSC reference.
