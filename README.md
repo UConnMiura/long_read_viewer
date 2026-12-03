@@ -1,6 +1,10 @@
 # Long Read Viewer
 
-A browser-based long-read viewer that uses IGV.js to compare alignments by exon inclusion and skipping. It opens with a bundled CSNK1D direct RNA-seq demo.
+A browser-based long-read viewer that uses IGV.js to compare alignments by exon inclusion and skipping. 
+
+This browser provides functionality that IGV distributions and the UCSC Genome Browser lack by default. Some of the functionality is very general, such as being able to provide a functional, browsable snapshot of a locus of interest (including .bam read information) that can be easily sent to a collaborator in a .zip file. Other functions are very useful for long-read RNA-seq data in particular, such as being able to show reads that have a specific combination of exons and alternative 3'UTRs. 
+
+It opens with a small bundled direct RNA-seq demo at one gene locus.
 
 ## GitHub Pages
 
