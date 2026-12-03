@@ -96,6 +96,8 @@ The viewer uses the aligned, strand-aware 3′ end to find the nearest same-stra
 
 ### Catalog scope and provenance
 
+The PAS calls were derived from direct RNA sequencing of human embryonic stem cells (D0 hESCs) and their NGN2-induced neuronal derivatives (D7). The sequencing data were published in *Nature Communications* in 2026. [Zhang et al., “Leveraging long read RNA-seq to decipher neuronal regulation of alternative polyadenylation”](https://www.nature.com/articles/s41467-026-76377-8)
+
 The default hg38 track uses the D0/D7 bounded 75-nt meta-PAS catalog and the GENCODE v43 primary-assembly GTF. It contains 22,962 BED12 models across 6,976 gene loci. Each shared UTR path must contain at least two catalog endpoints in its terminal 3′ UTR block. Paths are chosen by the number of uncovered sites they represent, with MANE Select preferred on a tie. Sites are numbered 5′→3′ within each gene. The BED uses stable cluster IDs, and the [PAS metadata TSV](src/assets/hg38-pas.tsv) gives each site its display label and source peaks. The generator is [build_hg38_utrs.py](scripts/build_hg38_utrs.py).
 
 The source peak membership was reconstructed using the project's v43 terminal-exon assignment and bounded 75-nt consolidation, with the existing peak20 clusters and sample counts. All 35,239 frozen sites and their per-sample `pt >= 10` counts reconciled. The catalog covers PAS supported in the project's human D0/D7 dataset. For dm6, use a catalog built on dm6 coordinates.
