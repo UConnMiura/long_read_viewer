@@ -1,20 +1,16 @@
 import igv, {type Browser, type ReferenceGenome, type Tracks} from 'igv';
-import bamURL from './assets/csnk1d-demo/CSNK1D.bam?url';
-import baiURL from './assets/csnk1d-demo/CSNK1D.bam.bai?url';
-import gtfURL from './assets/csnk1d-demo/CSNK1D.gtf?url';
-import annotation from './assets/csnk1d-demo/CSNK1D.gtf?raw';
-import referenceURL from './grch38-chr17.sizes?url&no-inline';
-import {includesExon, parseGeneModel, skipsExon, type Exon} from './featureQueries';
+import {bundledData} from './bundledData';
+import {includesExon, skipsExon, type Exon} from './featureQueries';
 import {addTailView, bamChromosomes as getBamChromosomes, countLoadedAlignments, createComparisonTrackAdder,
   localBamConfig, refreshReadTracks, type LocalBamConfig} from './igvAlignment';
-import {csnk1dPolyA, polyAEvidence, type PolyALocus, type PolyASite, type ReadOrder, type TailAlignment, type TailView} from './polyA';
+import {polyAEvidence, type PolyALocus, type PolyASite, type ReadOrder, type TailAlignment, type TailView} from './polyA';
 import {bamIndexNames, customDataset, type Assembly, type BamFiles, type Dataset} from './dataset';
 import {makeUtrBed} from './utr';
-import {hg38UtrBed, loadHg38PolyA, parseCatalog, hg38PasMetadata} from './utrCatalog';
+import {parseCatalog} from './utrCatalog';
 import {embeddedDataset, limitSharedNavigation, locusString, parseLocus} from './locusPackage';
 import {styleUtrTrack} from './igvUtr';
 import {loadExonChoices, repaintExonChoices, updateExonChoices} from './igvExonChoices';
-import {captureLoci, exonId, exonIntervalId, parseSession, sessionDataset, sessionTrackKey, sessionVersion,
+import {captureLoci, exonId, exonIntervalId, parseSession, sessionTrackKey, sessionVersion,
   type ComparisonRecipe, type ComparisonTrack, type ExonRule, type SessionTrack, type ViewerSession} from './session';
 import {installReadTrackHeaders} from './igvReadHeaders';
 import {installOrientation} from './igvOrientation';
@@ -39,6 +35,8 @@ const shareButton = document.querySelector<HTMLButtonElement>('#share-locus')!;
 const sessionFile = document.querySelector<HTMLInputElement>('#session-file')!;
 const reset = document.querySelector<HTMLButtonElement>('#reset')!;
 const datasetForm = document.querySelector<HTMLFormElement>('#dataset-form')!;
+const datasetPicker = document.querySelector<HTMLDetailsElement>('#dataset-picker')!;
+const datasetView = document.querySelector<HTMLElement>('#dataset-view')!;
 const datasetFields = document.querySelector<HTMLFieldSetElement>('#dataset-fields')!;
 const datasetStatus = document.querySelector<HTMLParagraphElement>('#dataset-status')!;
 const bamInput = document.querySelector<HTMLInputElement>('#dataset-bam-files')!;
@@ -56,21 +54,6 @@ function notify(message: string) {
   notification.hidden = false;
   notificationMessage.textContent = message;
 }
-
-const demo: Dataset = {
-  id: sessionDataset,
-  reference: {
-    id: 'grch38-chr17', name: 'GRCh38', fastaURL: referenceURL, wholeGenomeView: false,
-    ...{format: 'chromsizes'},
-  },
-  model: parseGeneModel(annotation, 'CSNK1D'),
-  defaultTranscript: 'ENST00000314028.11',
-  annotation: gtfURL,
-  featureLabelField: 'transcript_name',
-  samples: [{bam: bamURL, index: baiURL, name: 'D7 direct RNA reads'}],
-  description: 'GRCh38 · D7 NGN2 neuron · Direct RNA-seq',
-  demo: true,
-};
 
 interface IgvReference {
   loadChromosome(chr: string): Promise<{name?: string; bpLength: number} | undefined>;
@@ -106,9 +89,10 @@ async function start(dataset: Dataset) {
   }).sort((a, b) => a.label.localeCompare(b.label, undefined, {numeric: true}));
   const defaultTranscript = dataset.defaultTranscript ?? transcripts.find(transcript => transcript.inView)?.id
     ?? transcripts[0]?.id ?? '';
-  const defaultUtrs = !dataset.demo && !dataset.shared && dataset.reference.id === 'hg38';
-  const pasCatalog = dataset.demo || dataset.shared?.demoPas ? csnk1dPolyA
-    : dataset.shared?.pas ? parseCatalog(dataset.shared.pas) : defaultUtrs ? await loadHg38PolyA() : undefined;
+  const hg38Catalog = !dataset.demo && !dataset.shared && dataset.reference.id === 'hg38' ? bundledData.hg38 : undefined;
+  const demoCatalog = dataset.demo || dataset.shared?.demoPas ? bundledData.demo : undefined;
+  const pasCatalog = demoCatalog?.polyA ?? (dataset.shared?.pas ? parseCatalog(dataset.shared.pas) : await hg38Catalog?.load());
+  const demoBed = demoCatalog && makeUtrBed(demoCatalog.annotation, demoCatalog.dataset.defaultTranscript!, demoCatalog.polyA);
   const knownExons = new Map(Array.from(exonsByTranscript.values()).flat().map(exon => [exonId(exon), exon]));
   const knownSites = new Map((pasCatalog?.sites ?? []).map(site => [site.id, site]));
   const exonIds = new Set(knownExons.keys());
@@ -496,15 +480,15 @@ async function start(dataset: Dataset) {
   }
 
   async function loadUtrs() {
-    let url = hg38UtrBed;
-    if (dataset.shared || dataset.demo) {
-      utrBedUrl ??= URL.createObjectURL(new Blob(
-        [dataset.shared?.bed ?? makeUtrBed(annotation, defaultTranscript, csnk1dPolyA)], {type: 'text/plain'},
-      ));
+    let url = hg38Catalog?.bed;
+    const bed = dataset.shared?.bed ?? demoBed;
+    if (bed !== undefined) {
+      utrBedUrl ??= URL.createObjectURL(new Blob([bed], {type: 'text/plain'}));
       url = utrBedUrl;
     }
+    if (!url) throw new Error('The 3′ UTR annotation is unavailable.');
     utrTrack = await browser.loadTrack({
-      name: dataset.demo || dataset.shared?.demoPas ? 'CSNK1D 3′ UTRs' : 'hg38 3′ UTRs · D0/D7 PAS',
+      name: demoCatalog ? `${geneName} 3′ UTRs` : 'hg38 3′ UTRs',
       type: 'annotation',
       format: 'bed',
       url,
@@ -520,7 +504,7 @@ async function start(dataset: Dataset) {
     if (!utrTrack) throw new Error('Could not open the 3′ UTR track.');
     trackAppearance.styleTrack(utrTrack, trackColors.pas);
     utrDownload.href = url;
-    utrDownload.download = dataset.demo ? 'CSNK1D.3utr.bed' : 'hg38-tandem-utrs.bed';
+    utrDownload.download = demoCatalog ? `${geneName}.3utr.bed` : 'hg38-tandem-utrs.bed';
     repaintUtrs = styleUtrTrack(utrTrack, () => selectedPas?.id, id => knownSites.get(id)?.label, () => appearance.dark);
     updateUtrControls();
     renderPasSelection();
@@ -718,10 +702,8 @@ async function start(dataset: Dataset) {
         if (!response.ok) throw new Error('Could not read the 3′ UTR catalog for export.');
         return response.text();
       };
-      const [bed, pas] = await Promise.all(pasCatalog
-        ? dataset.demo ? [makeUtrBed(annotation, defaultTranscript, csnk1dPolyA), undefined]
-          : [getText(hg38UtrBed), getText(hg38PasMetadata)]
-        : [undefined, undefined]);
+      const [bed, pas] = hg38Catalog
+        ? await Promise.all([getText(hg38Catalog.bed), getText(hg38Catalog.metadata)]) : [demoBed, undefined];
       const {createLocusZip} = await import('./shareExport');
       const zip = await createLocusZip({
         dataset, session, locus: interval, chromosomeLength: chromosome.bpLength,
@@ -839,7 +821,9 @@ async function start(dataset: Dataset) {
   mount.classList.remove('browser-loading');
   notification.hidden = true;
   shareButton.hidden = Boolean(dataset.shared);
-  document.querySelector<HTMLElement>('#dataset-picker')!.hidden = Boolean(dataset.shared);
+  datasetPicker.hidden = Boolean(dataset.shared);
+  datasetView.hidden = false;
+  document.querySelector<HTMLElement>('header .actions')!.hidden = false;
   document.querySelector('#dataset-gene')!.textContent = geneName;
   document.querySelector('#dataset-source')!.textContent = dataset.description;
   document.querySelector<HTMLElement>('#pas-choice-help')!.hidden = !pasCatalog;
@@ -858,7 +842,7 @@ async function start(dataset: Dataset) {
   updateUtrControls();
   renderCombinationRules();
   showOriginal();
-  if (defaultUtrs) await loadUtrs();
+  if (hg38Catalog) await loadUtrs();
   trackAppearance.repaint();
   await updateTailView();
   if (dataset.shared) {
@@ -897,7 +881,7 @@ async function loadDataset(prepare: () => Dataset | Promise<Dataset>, initialLoa
   } catch (error) {
     datasetStatus.textContent = error instanceof Error ? error.message : String(error);
     datasetStatus.classList.add('error');
-    if (!active) showError(error);
+    if (!active) datasetPicker.open = true;
   } finally {
     viewerControls.forEach(element => { element.inert = false; });
     datasetFields.disabled = false;
@@ -1002,4 +986,8 @@ datasetForm.addEventListener('submit', event => {
     : 'Add at least one BAM and its matching .bai to load the reads.';
   chooseBam.focus();
 });
-void loadDataset(() => embeddedDataset() ?? demo, true);
+if (document.querySelector('#locus-package') || bundledData.demo) {
+  void loadDataset(() => embeddedDataset() ?? bundledData.demo!.dataset, true);
+} else {
+  datasetPicker.open = true;
+}

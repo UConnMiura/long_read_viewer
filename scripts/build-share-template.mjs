@@ -1,6 +1,6 @@
 import {readFile, writeFile} from 'node:fs/promises';
 
-const output = new URL('../dist/', import.meta.url);
+const output = new URL(`../${process.argv[2] ?? 'dist'}/`, import.meta.url);
 let html = await readFile(new URL('index.html', output), 'utf8');
 const script = /<script type="module"[^>]+src="\/?([^"]+)"[^>]*><\/script>/;
 const style = /<link rel="stylesheet"[^>]+href="\/?([^"]+)"[^>]*>/;

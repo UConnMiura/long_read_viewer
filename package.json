@@ -7,6 +7,7 @@
     "predev": "npm run build",
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/build-share-template.mjs",
+    "build:pages": "tsc --noEmit && vite build --mode pages && node scripts/build-share-template.mjs dist-pages && node scripts/check-pages-build.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

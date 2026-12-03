@@ -44,22 +44,6 @@ export interface PolyALocus {
   candidates?(chr: string, strand: '+' | '-', position: number, tolerance: number): Iterable<PolyASite>;
 }
 
-const csnk1dPeaks = [
-  // Source peak membership reconciles to the reviewed 75-nt meta-PAS counts.
-  {position: 82_244_362, memberPositions: [82_244_299, 82_244_362]}, // MPAS000016142
-  {position: 82_242_672, memberPositions: [82_242_672, 82_242_701]}, // MPAS000016141
-];
-
-export const csnk1dPolyA: PolyALocus = {
-  chr: 'chr17',
-  strand: '-',
-  sites: csnk1dPeaks.sort((a, b) => b.position - a.position).map((peak, i, peaks) => {
-    const id = `PAS${i + 1}`;
-    const role = i === 0 ? 'proximal' : i === peaks.length - 1 ? 'distal' : 'intermediate';
-    return {...peak, id, label: peaks.length === 1 ? id : `${id} · ${role}`};
-  }),
-};
-
 const otherEnds = 'Other 3′ ends';
 const ambiguousEnd = 'Ambiguous 3′ ends';
 const noTail = 'No poly(A) support';

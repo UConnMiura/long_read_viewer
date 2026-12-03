@@ -2,6 +2,12 @@
 
 A browser-based long-read viewer that uses IGV.js to compare alignments by exon inclusion and skipping. It opens with a bundled CSNK1D direct RNA-seq demo.
 
+## GitHub Pages
+
+The [hosted viewer](https://uconnmiura.github.io/long_read_viewer/) opens at **Load Data**. Select your BAM, its index, and an optional GTF. The site's build omits the lab demo and the D0/D7 PAS catalog. Exon filters, poly(A) tail length sorting, and locus sharing are available for your own data. Custom hg38 and dm6 datasets use the online UCSC reference.
+
+The manually triggered **Deploy Long Read Viewer to GitHub Pages** workflow runs `npm run build:pages`. This writes the verified public files to `dist-pages/`. The standard `npm run build` includes the lab assets and writes to `dist/`.
+
 ## Run locally
 
 ```sh

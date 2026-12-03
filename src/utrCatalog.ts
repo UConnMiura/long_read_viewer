@@ -1,16 +1,9 @@
-import bedURL from './assets/hg38-tandem-utrs.bed?url&no-inline';
-import metadataURL from './assets/hg38-pas.tsv?url&no-inline';
 import type {PolyALocus, PolyASite} from './polyA';
-
-export const hg38UtrBed = bedURL;
-export const hg38PasMetadata = metadataURL;
-let pending: Promise<PolyALocus> | undefined;
 
 function chromosomeKey(chr: string) {
   const name = chr.replace(/^chr/i, '');
   return name === 'MT' ? 'M' : name;
 }
-
 export function parseCatalog(text: string): PolyALocus {
   const sites: PolyASite[] = [];
   const byChromosome = new Map<string, {position: number; site: PolyASite}[]>();
@@ -45,15 +38,4 @@ export function parseCatalog(text: string): PolyALocus {
       return nearby;
     },
   };
-}
-
-export function loadHg38PolyA() {
-  pending ??= fetch(metadataURL).then(async response => {
-    if (!response.ok) throw new Error('Could not load the hg38 poly(A) site catalog.');
-    return parseCatalog(await response.text());
-  }).catch(error => {
-    pending = undefined;
-    throw error;
-  });
-  return pending;
 }

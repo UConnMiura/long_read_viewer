@@ -2,7 +2,6 @@ import type {Exon} from './featureQueries';
 import type {TailView} from './polyA';
 
 export const sessionVersion = 5;
-export const sessionDataset = 'CSNK1D-D7_1A-GRCh38-GENCODE-v43';
 
 export type ExonQuery = 'included' | 'skipped';
 
