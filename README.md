@@ -8,7 +8,7 @@ It opens with a small bundled direct RNA-seq demo at one gene locus.
 
 ## GitHub Pages
 
-The [hosted viewer](https://uconnmiura.github.io/long_read_viewer/) opens at **Load Data**. Select your BAM, its index, and an optional GTF. The site's build omits the lab demo and the D0/D7 PAS catalog. Exon filters, poly(A) tail length sorting, and locus sharing are available for your own data. Custom hg38 and dm6 datasets use the online UCSC reference.
+The [hosted viewer](https://uconnmiura.github.io/long_read_viewer/) opens at **Load Data**. Select your BAM, its index, and an optional GTF. For clickable 3′ UTRs, also select a matching [BED12 and PAS TSV](#3-utr-catalog-downloads-and-format). The lab demo and catalog are available in the private repository. Custom hg38 and dm6 datasets use the online UCSC reference.
 
 The manually triggered **Deploy Long Read Viewer to GitHub Pages** workflow runs `npm run build:pages`. This writes the verified public files to `dist-pages/`. The standard `npm run build` includes the lab assets and writes to `dist/`.
 
@@ -39,7 +39,7 @@ Use `npm run build` to type-check and build the app and `npm run preview` to ser
 
 The BAM, BAI, and GTF are read locally in the browser. IGV.js retrieves reference sequence and chromosome metadata from [UCSC](https://hgdownload.soe.ucsc.edu/downloads.html). The viewer scans the GTF for a matching gene or gene models that overlap the requested interval. Allow extra time for a whole-genome GTF. To change the focus, enter a new gene or interval and click **Load files** again. For an initial view over 100 kb, zoom in to see alignments.
 
-Custom datasets support exon include/skip comparisons, combinations of exon rules, and poly(A) length sorting when a BAM carries `pt` tags. An exon filter creates a separate comparison track for each loaded BAM. Custom hg38 datasets also open with the D0/D7 3′ UTR track.
+Custom datasets support exon include/skip comparisons, combinations of exon rules, and poly(A) length sorting when a BAM carries `pt` tags. An exon filter creates a separate comparison track for each loaded BAM. The local build opens custom hg38 datasets with the bundled D0/D7 3′ UTR track unless you select your own catalog files.
 
 ## Exon filtering
 
@@ -61,9 +61,44 @@ Custom datasets support exon include/skip comparisons, combinations of exon rule
 
 **Show 3′ UTRs** opens a BED track with one clickable row per reviewed PAS. Click a UTR block to add the full alignments assigned to that PAS. When the exon–UTR builder is open, clicking a UTR block selects its PAS for the draft. The original reads, exon comparisons, and other PAS tracks stay visible. **Download BED** saves the displayed models. Closing the annotation with **Hide 3′ UTRs** keeps open read tracks available for comparison.
 
+## 3′ UTR catalog downloads and format
+
+| File | What it supplies |
+| --- | --- |
+| [Download the hg38 BED12](src/assets/hg38-tandem-utrs.bed?raw=1) | 22,962 spliced 3′ UTR models drawn as clickable blocks. Each model ends at a polyadenylation site (PAS). |
+| [Download the matching hg38 PAS TSV](src/assets/hg38-pas.tsv?raw=1) | 35,239 PAS records with representative coordinates and member peaks for assigning reads. |
+
+Sign in to GitHub with repository access to download both files. In the [hosted viewer](https://uconnmiura.github.io/long_read_viewer/), select **Human (hg38 / GRCh38)** and your BAM, BAI, and optional GTF under **Load Data**. Choose the downloaded files under **3′ UTR models (BED12)** and **PAS catalog (TSV)**, then click **Load files**. The 3′ UTR track opens automatically. The browser reads the files locally.
+
+### BED12 models
+
+The BED is a tab-delimited file with 12 columns and no column header. `chromStart` is zero-based and `chromEnd` is exclusive. `blockSizes` gives exonic block lengths and `blockStarts` gives their offsets from `chromStart`. The fourth field, `name`, holds the PAS ID and must match `id` in the TSV. The lab BED sets `thickStart` and `thickEnd` to the same coordinate for its noncoding models. [UCSC BED specification](https://genome.ucsc.edu/FAQ/FAQformat.html#format1)
+
+```text
+chrom  chromStart  chromEnd  name  score  strand  thickStart  thickEnd  itemRgb  blockCount  blockSizes  blockStarts
+```
+
+### PAS metadata TSV
+
+The TSV has a header and one row per PAS. The first five columns are required in this order. Separate columns with tabs and member positions with commas.
+
+| Column | Meaning |
+| --- | --- |
+| `id` | Unique site ID. Match this to the BED12 `name` field. |
+| `chrom` | Reference chromosome or contig. |
+| `strand` | `+` or `-`, matching the BED model. |
+| `pas_1based` | Representative PAS position, within the model when the PAS has a BED row. |
+| `member_positions_1based` | One or more 1-based source peak positions used for read assignment. |
+| `label` | Optional display label in column 6, such as `CSNK1D PAS3`. A model with a blank label uses the site ID. |
+| `transcript_id` | Optional source transcript identifier in column 7. |
+
+The viewer uses the aligned, strand-aware 3′ end to find the nearest same-strand member peak within 20 nt. Eligible alignments are primary with MAPQ ≥10 and an ONT `pt` estimate ≥10 nt. Sites with no BED model still compete for assignment. Keep those TSV rows when using the supplied pair. A tie between sites stays ambiguous.
+
+### Catalog scope and provenance
+
 The default hg38 track uses the D0/D7 bounded 75-nt meta-PAS catalog and the GENCODE v43 primary-assembly GTF. It contains 22,962 BED12 models across 6,976 gene loci. Each shared UTR path must contain at least two catalog endpoints in its terminal 3′ UTR block. Paths are chosen by the number of uncovered sites they represent, with MANE Select preferred on a tie. Sites are numbered 5′→3′ within each gene. The BED uses stable cluster IDs, and the [PAS metadata TSV](src/assets/hg38-pas.tsv) gives each site its display label and source peaks. The generator is [build_hg38_utrs.py](scripts/build_hg38_utrs.py).
 
-The source peak membership was reconstructed using the project's v43 terminal-exon assignment and bounded 75-nt consolidation, with the existing peak20 clusters and sample counts. All 35,239 frozen sites and their per-sample `pt >= 10` counts reconciled. The viewer uses the nearest same-strand member peak within 20 nt for eligible reads. Sites without a displayed UTR still compete for assignment. A click makes one filtered track per BAM. This catalog describes PAS supported in the project's human D0/D7 dataset, and dm6 datasets use their own GTF without this catalog.
+The source peak membership was reconstructed using the project's v43 terminal-exon assignment and bounded 75-nt consolidation, with the existing peak20 clusters and sample counts. All 35,239 frozen sites and their per-sample `pt >= 10` counts reconciled. The catalog covers PAS supported in the project's human D0/D7 dataset. For dm6, use a catalog built on dm6 coordinates.
 
 The CSNK1D demo keeps its two reviewed tandem sites. Its BED uses the post-stop UTR of GENCODE v43 MANE Select transcript `ENST00000314028.11`, clipped to each PAS representative. The BED spans are 419 nt for PAS1 and 2,109 nt for PAS2.
 
