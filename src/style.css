@@ -90,6 +90,7 @@ button:disabled { opacity: .55; }
 #dataset-fields p, #dataset-fields .actions { grid-column: 1 / -1; }
 #dataset-fields p, #dataset-status { margin: 0; color: #485f67; }
 #dataset-status:not(:empty) { margin-top: 8px; }
+#recovery-status { margin: 8px 0 0; }
 #dataset-status.error { color: #a32129; }
 #load-dataset { background: #176b65; border-color: #176b65; color: #fff; }
 @media (max-width: 760px) {

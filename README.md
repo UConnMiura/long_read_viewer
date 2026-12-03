@@ -126,6 +126,10 @@ Open **Appearance** and click **Reverse** to display the locus with descending g
 
 **Save Session** downloads a versioned JSON file for the current gene. **Open Session** restores the genomic view, track order, read display settings, selections, draft rules, and open comparison tracks. The file stores comparison recipes and the dataset identifier. For custom data, select the same BAMs in the same order and load the same GTF, assembly, and gene before opening the session. Earlier CSNK1D demo sessions can still be opened.
 
+### Resume after refreshing or leaving
+
+The browser can show a confirmation before leaving a page with local data loaded. Under **Load Data**, turn on **Remember last session in this browser** before choosing your files. The browser saves the view and the list of input files. Where the browser supports read-only file handles, it can also remember access to those files. On the next visit, choose **Resume last session** and grant read access if prompted. If read access is unavailable, select the listed files and click **Load files** to restore the view. Turning off the checkbox clears the saved session for this browser. The viewer stores file references and settings locally without copying the BAM, GTF, or catalog contents into browser storage.
+
 ## Share a locus
 
 Open a single window of up to 1 Mb and click **Share this locus**. The export uses each BAM's index to extract records overlapping the visible interval and rebuilds the index for each extracted BAM. It includes the overlapping annotation and features referenced by saved filters, the local reference bases, and the saved track state. A read crossing an interval edge keeps its full alignment record.

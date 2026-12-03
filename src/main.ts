@@ -15,6 +15,8 @@ import {captureLoci, exonId, exonIntervalId, parseSession, sessionTrackKey, sess
 import {installReadTrackHeaders} from './igvReadHeaders';
 import {installOrientation} from './igvOrientation';
 import {setupAppearance, installTrackAppearance, trackColors} from './appearance';
+import {describeFile, filePicker, forgetRecovery, mapSources, pickRememberedFiles, readRecovery, rememberHandles,
+  reopenSources, sameFile, saveRecovery, sourceFiles, type DatasetSources, type RecoverySession} from './sessionRecovery';
 import './style.css';
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
@@ -39,6 +41,9 @@ const datasetPicker = document.querySelector<HTMLDetailsElement>('#dataset-picke
 const datasetView = document.querySelector<HTMLElement>('#dataset-view')!;
 const datasetFields = document.querySelector<HTMLFieldSetElement>('#dataset-fields')!;
 const datasetStatus = document.querySelector<HTMLParagraphElement>('#dataset-status')!;
+const rememberSession = document.querySelector<HTMLInputElement>('#remember-session')!;
+const resumeButton = document.querySelector<HTMLButtonElement>('#resume-session')!;
+const recoveryStatus = document.querySelector<HTMLParagraphElement>('#recovery-status')!;
 const bamInput = document.querySelector<HTMLInputElement>('#dataset-bam-files')!;
 const chooseBam = document.querySelector<HTMLButtonElement>('#choose-bam')!;
 const bamSummary = document.querySelector<HTMLParagraphElement>('#dataset-bam-summary')!;
@@ -64,7 +69,11 @@ interface IgvReference {
   getSequence(chr: string, start: number, end: number): Promise<string | undefined>;
 }
 
-let active: {dispose(): void; isBusy(): boolean} | undefined;
+let active: {dispose(): void; isBusy(): boolean; remember?(): void} | undefined;
+let lastRecovery = readRecovery();
+let pendingRecovery: RecoverySession | undefined;
+rememberSession.checked = Boolean(lastRecovery);
+resumeButton.hidden = !lastRecovery;
 const annotationId = 'gene-models';
 
 const queries = {
@@ -81,7 +90,7 @@ function showError(error: unknown) {
   status.classList.add('error');
 }
 
-async function start(dataset: Dataset) {
+async function start(dataset: Dataset, sources?: DatasetSources<File>, resume?: RecoverySession) {
   const {locus, geneName, exonsByTranscript} = dataset.model;
   const transcripts = Array.from(exonsByTranscript, ([id, exons]) => {
     const {transcriptName, geneName} = exons[0];
@@ -213,6 +222,9 @@ async function start(dataset: Dataset) {
   let updatingUtrs = false;
   let restoringSession = false;
   let sharing = false;
+  let recoveryId: string | undefined;
+  let ready = false;
+  let recoveryTimer: number | undefined;
   let tailView: TailView = {order: 'position', showTailClips: false};
   const samples = originals.map(original => {
     const polyALocus: PolyALocus = pasCatalog?.candidates ? {
@@ -278,7 +290,7 @@ async function start(dataset: Dataset) {
     clearCombinationRules.disabled = busy || (exonRules.length === 0 && !selectedPas);
     addCombinationButton.disabled = busy || !draft || comparisonPresent(draft);
     for (const button of exonRuleList.querySelectorAll('button')) button.disabled = busy;
-
+    scheduleRecovery();
   }
 
   function renderCombinationRules() {
@@ -655,6 +667,37 @@ async function start(dataset: Dataset) {
     };
   }
 
+  function saveLastView() {
+    if (!sources || !recoveryId || !ready || !rememberSession.checked || isBusy()) return false;
+    const recovery = {id: recoveryId, sources: mapSources(sources, describeFile), view: captureSession()};
+    if (!recovery.view.loci.every(locus => parseLocus(locus))) return false;
+    if (!saveRecovery(recovery)) {
+      setRecoveryStatus('Browser storage is unavailable. Use Save Session to download the current view.');
+      return false;
+    }
+    lastRecovery = recovery;
+    return true;
+  }
+
+  function scheduleRecovery() {
+    if (!recoveryId || !ready || !rememberSession.checked || isBusy()) return;
+    window.clearTimeout(recoveryTimer);
+    recoveryTimer = window.setTimeout(saveLastView, 150);
+  }
+
+  function rememberCurrent() {
+    if (!sources || !rememberSession.checked) return;
+    recoveryId ??= crypto.randomUUID();
+    if (!saveLastView()) return;
+    const message = (saved: boolean) => {
+      if (!rememberSession.checked || !ready) return;
+      setRecoveryStatus(saved ? 'This view and its local file references are saved in this browser.'
+        : 'This view is saved. Resume will ask you to select the same files again.');
+    };
+    void rememberHandles(recoveryId, sources).then(message, () => message(false));
+    resumeButton.hidden = true;
+  }
+
   function saveSession() {
     try {
       const data = JSON.stringify(captureSession(), null, 2);
@@ -767,6 +810,7 @@ async function start(dataset: Dataset) {
     exonRules = legacyExon ? [{exon: exonId(legacyExon), query: 'included'}] : session.exonRules;
     renderCombinationRules();
     renderPasSelection();
+    await refreshReadTracks(browser, samples.map(({track}) => track));
   }
 
   async function openSession(file: File) {
@@ -806,13 +850,17 @@ async function start(dataset: Dataset) {
   function setOrientation(reversed: boolean) {
     orientation.setReversed(reversed);
     reverseView.setAttribute('aria-pressed', String(reversed));
+    scheduleRecovery();
   }
   reverseView.addEventListener('click', () => setOrientation(!orientation.reversed), events);
 
   active?.dispose();
   active = {
     isBusy,
+    remember: sources ? rememberCurrent : undefined,
     dispose() {
+      ready = false;
+      window.clearTimeout(recoveryTimer);
       ui.abort();
       removeHeaders();
       orientation.dispose();
@@ -822,6 +870,18 @@ async function start(dataset: Dataset) {
       if (utrBedUrl) URL.revokeObjectURL(utrBedUrl);
     },
   };
+  if (sources) {
+    browser.on('locuschange', scheduleRecovery);
+    browser.on('trackorderchanged', scheduleRecovery);
+    window.addEventListener('beforeunload', event => {
+      saveLastView();
+      event.preventDefault();
+      event.returnValue = true;
+    }, events);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') saveLastView();
+    }, events);
+  }
   mount.classList.remove('browser-loading');
   notification.hidden = true;
   shareButton.hidden = Boolean(dataset.shared);
@@ -849,22 +909,34 @@ async function start(dataset: Dataset) {
   if (hg38Catalog || dataset.localUtrs) await loadUtrs();
   trackAppearance.repaint();
   await updateTailView();
-  if (dataset.shared) {
-    const session = parseSession(JSON.stringify(dataset.shared.session), exonIds, pasIds, sessionContext);
+  const storedView = dataset.shared?.session ?? resume?.view;
+  if (storedView) {
+    const session = parseSession(JSON.stringify(storedView), exonIds, pasIds, sessionContext);
     restoringSession = true;
     try {
       await restoreSession(session);
-      setStatus(`Shared window · ${region}`);
+      setStatus(dataset.shared ? `Shared window · ${region}` : 'Resumed last session.');
     } finally {
       restoringSession = false;
       updateButtons();
     }
   }
+  ready = true;
+  rememberCurrent();
 }
 
 let changingDataset = false;
+let resuming = false;
+let useStandardPicker = false;
 
-async function loadDataset(prepare: () => Dataset | Promise<Dataset>, initialLoad = false) {
+function setRecoveryStatus(message: string) {
+  recoveryStatus.textContent = message;
+  recoveryStatus.hidden = !message;
+}
+
+async function loadDataset(prepare: () => Dataset | Promise<Dataset>, initialLoad = false,
+  sources?: DatasetSources<File>, resume?: RecoverySession,
+) {
   if (changingDataset) return;
   datasetStatus.classList.remove('error');
   if (active?.isBusy()) {
@@ -879,9 +951,10 @@ async function loadDataset(prepare: () => Dataset | Promise<Dataset>, initialLoa
   try {
     const dataset = await prepare();
     if (!dataset.demo) datasetStatus.textContent = 'Opening the reference and BAM tracks…';
-    await start(dataset);
+    await start(dataset, sources, resume);
     datasetStatus.textContent = dataset.demo
       ? '' : `Loaded ${dataset.model.geneName}.`;
+    return true;
   } catch (error) {
     datasetStatus.textContent = error instanceof Error ? error.message : String(error);
     datasetStatus.classList.add('error');
@@ -894,6 +967,102 @@ async function loadDataset(prepare: () => Dataset | Promise<Dataset>, initialLoa
 }
 
 const selectedBams = new Map<string, {bam: File; index?: File}>();
+const rememberedInputs = new WeakMap<HTMLInputElement, File>();
+
+function setInputFile(input: HTMLInputElement, file?: File) {
+  input.value = '';
+  if (!file) {
+    rememberedInputs.delete(input);
+    return;
+  }
+  rememberedInputs.set(input, file);
+  const selected = new DataTransfer();
+  selected.items.add(file);
+  input.files = selected.files;
+}
+
+function fillSourceFields(sources: DatasetSources<unknown>) {
+  datasetForm.querySelector<HTMLSelectElement>('#dataset-assembly')!.value = sources.assembly;
+  datasetForm.querySelector<HTMLInputElement>('#dataset-focus')!.value = sources.focus;
+  datasetForm.querySelector<HTMLInputElement>('#dataset-feature-label')!.value = sources.featureLabelField;
+}
+
+function useReopenedFiles(sources: DatasetSources<File>) {
+  fillSourceFields(sources);
+  selectedBams.clear();
+  for (const pair of sources.bams) selectedBams.set(pair.bam.name, pair);
+  renderBamSelection();
+  setInputFile(gtfInput, sources.gtf);
+  setInputFile(utrBedInput, sources.utrs?.bed);
+  setInputFile(pasTsvInput, sources.utrs?.pas);
+}
+
+function loadSources(sources: DatasetSources<File>, resume?: RecoverySession) {
+  return loadDataset(() => customDataset(sources.assembly, sources.bams, sources.gtf, sources.focus,
+    sources.featureLabelField, sources.utrs), false, sources, resume);
+}
+
+rememberSession.addEventListener('change', () => {
+  if (rememberSession.checked) {
+    setRecoveryStatus(filePicker && !useStandardPicker ? 'Choose files with this option on to remember read-only access on this browser.'
+      : 'The view will be saved in this browser. Resume will ask you to select the files again.');
+    active?.remember?.();
+  } else {
+    forgetRecovery();
+    lastRecovery = pendingRecovery = undefined;
+    resumeButton.hidden = true;
+    setRecoveryStatus('');
+  }
+});
+
+resumeButton.addEventListener('click', async () => {
+  const recovery = lastRecovery;
+  if (!recovery || resuming || changingDataset || active?.isBusy()) return;
+  resuming = resumeButton.disabled = true;
+  try {
+    const sources = await reopenSources(recovery).catch(() => undefined);
+    if (!rememberSession.checked) return;
+    if (sources === 'more-permissions') {
+      setRecoveryStatus('Click Resume last session again to grant access to the remaining files.');
+      return;
+    }
+    if (sources) {
+      useReopenedFiles(sources);
+      if (await loadSources(sources, recovery)) pendingRecovery = undefined;
+      return;
+    }
+    pendingRecovery = recovery;
+    fillSourceFields(recovery.sources);
+    setRecoveryStatus(`Select the same files, then click Load files to restore the view: ${sourceFiles(recovery.sources).map(file => file.name).join(', ')}.`);
+  } finally {
+    resuming = resumeButton.disabled = false;
+  }
+});
+
+async function pickLocal(description: string, extensions: string[], multiple: boolean, apply: (files: File[]) => void) {
+  try {
+    apply(await pickRememberedFiles(description, extensions, multiple));
+    clearDatasetError();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return;
+    useStandardPicker = true;
+    setRecoveryStatus('The browser could not remember file access. Choose the files again with the standard picker. The view can still be saved.');
+  }
+}
+
+function watchFileInput(input: HTMLInputElement, description: string, extensions: string[]) {
+  input.addEventListener('click', event => {
+    if (!rememberSession.checked || !filePicker || pendingRecovery || useStandardPicker) return;
+    event.preventDefault();
+    void pickLocal(description, extensions, false, ([file]) => setInputFile(input, file));
+  });
+  input.addEventListener('change', () => {
+    rememberedInputs.delete(input);
+    clearDatasetError();
+  });
+}
+
+const inputFile = (input: HTMLInputElement) => rememberedInputs.get(input) ?? input.files?.[0];
 function clearDatasetError() {
   if (datasetStatus.classList.contains('error')) {
     datasetStatus.classList.remove('error');
@@ -932,11 +1101,22 @@ function renderBamSelection() {
   }));
 }
 
-gtfInput.addEventListener('change', clearDatasetError);
-chooseBam.addEventListener('click', () => bamInput.click());
+watchFileInput(gtfInput, 'GTF annotation', ['.gtf', '.gtf.gz', '.gz']);
+watchFileInput(utrBedInput, '3′ UTR models', ['.bed', '.bed12']);
+watchFileInput(pasTsvInput, 'PAS catalog', ['.tsv', '.txt']);
+chooseBam.addEventListener('click', () => {
+  if (rememberSession.checked && filePicker && !pendingRecovery && !useStandardPicker) {
+    void pickLocal('BAMs and indexes', ['.bam', '.bai'], true, addBamFiles);
+  }
+  else bamInput.click();
+});
 bamInput.addEventListener('change', () => {
   const files = Array.from(bamInput.files ?? []);
   bamInput.value = '';
+  addBamFiles(files);
+});
+
+function addBamFiles(files: File[]) {
   if (!files.length) return;
   clearDatasetError();
 
@@ -950,7 +1130,7 @@ bamInput.addEventListener('change', () => {
     return;
   }
   for (const bam of bams) {
-    if (!selectedBams.has(bam.name)) selectedBams.set(bam.name, {bam});
+    selectedBams.set(bam.name, {bam, index: selectedBams.get(bam.name)?.index});
   }
   const byName = new Map(files.map(file => [file.name, file]));
   let matched = false;
@@ -964,18 +1144,18 @@ bamInput.addEventListener('change', () => {
   }
   renderBamSelection();
   if (!bams.length && !matched) bamSummary.textContent = 'No selected index matched a BAM in the list.';
-});
+}
 
 datasetForm.addEventListener('submit', event => {
   event.preventDefault();
-  if (changingDataset) return;
+  if (changingDataset || resuming) return;
   const assembly = datasetForm.querySelector<HTMLSelectElement>('#dataset-assembly')!.value as Assembly;
   const focus = datasetForm.querySelector<HTMLInputElement>('#dataset-focus')!.value.trim();
   const featureLabelField = datasetForm.querySelector<HTMLInputElement>('#dataset-feature-label')!.value.trim()
     || 'transcript_name';
-  const gtf = gtfInput.files?.[0];
-  const bed = utrBedInput.files?.[0];
-  const pas = pasTsvInput.files?.[0];
+  const gtf = inputFile(gtfInput);
+  const bed = inputFile(utrBedInput);
+  const pas = inputFile(pasTsvInput);
   if (Boolean(bed) !== Boolean(pas)) {
     datasetStatus.classList.add('error');
     datasetStatus.textContent = 'Select both the 3′ UTR BED12 and the matching PAS TSV.';
@@ -989,7 +1169,23 @@ datasetForm.addEventListener('submit', event => {
     else missing.push(bam.name);
   }
   if (pairs.length && !missing.length) {
-    void loadDataset(() => customDataset(assembly, pairs, gtf, focus, featureLabelField, bed && pas ? {bed, pas} : undefined));
+    const sources: DatasetSources<File> = {assembly, focus, featureLabelField, bams: pairs, gtf,
+      utrs: bed && pas ? {bed, pas} : undefined};
+    const recovery = pendingRecovery;
+    if (!recovery) {
+      void loadSources(sources);
+      return;
+    }
+    const files = sourceFiles(sources);
+    const expected = sourceFiles(recovery.sources);
+    const matches = expected.map(item => files.find(file => sameFile(file, item)));
+    if (files.length !== expected.length || !matches.every((file): file is File => Boolean(file))) {
+      setRecoveryStatus(`These files do not match the saved session. Select ${expected.map(file => file.name).join(', ')}.`);
+      return;
+    }
+    let i = 0;
+    const recovered = mapSources(recovery.sources, () => matches[i++]);
+    void loadSources(recovered, recovery).then(loaded => { if (loaded) pendingRecovery = undefined; });
     return;
   }
   datasetStatus.classList.add('error');

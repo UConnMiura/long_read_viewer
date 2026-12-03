@@ -27,6 +27,11 @@
       </header>
       <details id="dataset-picker">
         <summary>Load Data</summary>
+        <div class="disclosure-controls">
+          <label class="tail-check"><input type="checkbox" id="remember-session"> Remember last session in this browser</label>
+          <button id="resume-session" type="button" hidden>Resume last session</button>
+        </div>
+        <p id="recovery-status" role="status" hidden></p>
         <form id="dataset-form">
           <fieldset id="dataset-fields">
             <label>Reference assembly
