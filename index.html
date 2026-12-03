@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Long Read Viewer</title>
+  </head>
+  <body>
+    <main id="local-file-help" hidden>
+      <h1>Long Read Viewer</h1>
+      <p>Open the viewer through its local server to load BAM and GTF files.</p>
+      <p><a href="http://127.0.0.1:5173/">Open the local viewer</a></p>
+      <p>If the server is stopped, run <code>npm run dev</code> in the viewer folder and open the URL it prints.</p>
+    </main>
+    <main id="viewer">
+      <header>
+        <div>
+          <h1>Long Read Viewer</h1>
+          <p class="sample"><strong id="dataset-gene">CSNK1D</strong> <span id="dataset-source">GRCh38 · D7 NGN2 neuron · Direct RNA-seq</span></p>
+        </div>
+        <div class="actions" aria-label="Viewer session">
+          <button id="save-session" type="button" disabled>Save Session</button>
+          <button id="open-session" type="button" disabled>Open Session</button>
+          <button id="share-locus" type="button" disabled>Share this locus</button>
+          <input id="session-file" type="file" accept=".json,application/json" hidden>
+        </div>
+      </header>
+      <details id="dataset-picker">
+        <summary>Load Data</summary>
+        <form id="dataset-form">
+          <fieldset id="dataset-fields">
+            <label>Reference assembly
+              <select id="dataset-assembly">
+                <option value="hg38">Human (hg38 / GRCh38)</option>
+                <option value="dm6">Drosophila melanogaster (dm6)</option>
+              </select>
+            </label>
+            <label>Gene or chromosome interval <input id="dataset-focus" type="text" placeholder="e.g. chr5:140671872-140672328"></label>
+            <label>Feature label field <input id="dataset-feature-label" type="text" value="transcript_name" spellcheck="false"></label>
+            <div class="bam-files">
+              <button id="choose-bam" type="button" aria-describedby="dataset-bam-summary">Add BAMs and indexes</button>
+              <input id="dataset-bam-files" type="file" accept=".bam,.bai" multiple hidden>
+              <p id="dataset-bam-summary" aria-live="polite">Select BAM files and their matching .bai files.</p>
+              <ul id="dataset-bam-list" aria-label="Selected BAM files" hidden></ul>
+            </div>
+            <label>Annotation (.gtf or .gtf.gz) <input id="dataset-gtf" type="file"></label>
+            <p>Choose a GTF for gene searches and exon tools. A chromosome interval can open with just the BAM and index. The reference loads over the internet.</p>
+            <div class="actions">
+              <button id="load-dataset" type="submit">Load files</button>
+            </div>
+          </fieldset>
+          <p id="dataset-status" role="status"></p>
+        </form>
+      </details>
+      <section class="query" aria-label="Read filters">
+        <details id="exon-combination">
+          <summary>Build an exon–UTR combination</summary>
+          <div class="actions">
+            <label for="exon-choice-transcript">Transcript</label>
+            <select id="exon-choice-transcript" disabled></select>
+          </div>
+          <p id="exon-cycle-help">Click an exon in the Exon choices track to cycle through
+            <strong class="rule-included">included</strong>, <strong class="rule-skipped">skipped</strong>, and cleared.
+            <span id="pas-choice-help">Click a PAS in the 3′ UTR track to require it.</span></p>
+          <ul id="exon-rules" aria-label="Combination rules" aria-live="polite" hidden></ul>
+          <div class="actions">
+            <button id="add-exon-combination" type="button" disabled>Add combination track</button>
+            <button id="clear-exon-rules" type="button" disabled>Clear rules</button>
+          </div>
+        </details>
+        <button id="reset" type="button" disabled>Show all reads</button>
+        <p id="status" role="status">Loading CSNK1D…</p>
+      </section>
+      <details class="disclosure-panel" id="read-customizations">
+        <summary>Read Customizations</summary>
+        <div class="disclosure-controls tail-view">
+          <label for="read-order">Read order</label>
+          <select id="read-order" disabled>
+            <option value="position">Alignment position</option>
+            <option value="pas">3′ end, then tail length</option>
+            <option value="tail">Poly(A) tail length</option>
+          </select>
+          <label class="tail-check"><input type="checkbox" id="tail-clips" disabled> Show poly(A) soft clips</label>
+          <button id="show-utrs" type="button" aria-pressed="false" disabled>Show 3′ UTRs</button>
+          <a id="utr-bed" download="CSNK1D.3utr.bed" hidden>Download BED</a>
+          <p id="utr-help" aria-live="polite" hidden>Click a PAS in the 3′ UTR track to open its reads.</p>
+        </div>
+      </details>
+      <details class="disclosure-panel" id="appearance">
+        <summary>Appearance</summary>
+        <div class="disclosure-controls">
+          <label class="tail-check"><input type="checkbox" id="dark-mode"> Dark mode</label>
+          <button id="reverse-view" type="button" aria-pressed="false" title="Reverse the genomic display direction" disabled>Reverse</button>
+          <label for="background-file">Track background</label>
+          <input id="background-file" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp,.pdf,application/pdf">
+          <button id="clear-background" type="button" hidden>Remove background</button>
+        </div>
+        <p id="appearance-status" role="status"></p>
+      </details>
+      <div id="browser" aria-label="Genomic annotation and read alignments"></div>
+      <aside id="viewer-notification" class="notification" hidden>
+        <p id="notification-message" role="alert"></p>
+        <button id="dismiss-notification" type="button" aria-label="Dismiss notification">Dismiss</button>
+      </aside>
+    </main>
+    <script>
+      if (location.protocol === 'file:' && !document.getElementById('locus-package')) {
+        document.getElementById('viewer').hidden = true;
+        document.getElementById('local-file-help').hidden = false;
+      }
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

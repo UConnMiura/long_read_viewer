@@ -1,0 +1,1005 @@
+import igv, {type Browser, type ReferenceGenome, type Tracks} from 'igv';
+import bamURL from './assets/csnk1d-demo/CSNK1D.bam?url';
+import baiURL from './assets/csnk1d-demo/CSNK1D.bam.bai?url';
+import gtfURL from './assets/csnk1d-demo/CSNK1D.gtf?url';
+import annotation from './assets/csnk1d-demo/CSNK1D.gtf?raw';
+import referenceURL from './grch38-chr17.sizes?url&no-inline';
+import {includesExon, parseGeneModel, skipsExon, type Exon} from './featureQueries';
+import {addTailView, bamChromosomes as getBamChromosomes, countLoadedAlignments, createComparisonTrackAdder,
+  localBamConfig, refreshReadTracks, type LocalBamConfig} from './igvAlignment';
+import {csnk1dPolyA, polyAEvidence, type PolyALocus, type PolyASite, type ReadOrder, type TailAlignment, type TailView} from './polyA';
+import {bamIndexNames, customDataset, type Assembly, type BamFiles, type Dataset} from './dataset';
+import {makeUtrBed} from './utr';
+import {hg38UtrBed, loadHg38PolyA, parseCatalog, hg38PasMetadata} from './utrCatalog';
+import {embeddedDataset, limitSharedNavigation, locusString, parseLocus} from './locusPackage';
+import {styleUtrTrack} from './igvUtr';
+import {loadExonChoices, repaintExonChoices, updateExonChoices} from './igvExonChoices';
+import {captureLoci, exonId, exonIntervalId, parseSession, sessionDataset, sessionTrackKey, sessionVersion,
+  type ComparisonRecipe, type ComparisonTrack, type ExonRule, type SessionTrack, type ViewerSession} from './session';
+import {installReadTrackHeaders} from './igvReadHeaders';
+import {installOrientation} from './igvOrientation';
+import {setupAppearance, installTrackAppearance, trackColors} from './appearance';
+import './style.css';
+
+const status = document.querySelector<HTMLParagraphElement>('#status')!;
+const exonBuilder = document.querySelector<HTMLDetailsElement>('#exon-combination')!;
+const exonChoiceTranscript = document.querySelector<HTMLSelectElement>('#exon-choice-transcript')!;
+const exonRuleList = document.querySelector<HTMLUListElement>('#exon-rules')!;
+const addCombinationButton = document.querySelector<HTMLButtonElement>('#add-exon-combination')!;
+const clearCombinationRules = document.querySelector<HTMLButtonElement>('#clear-exon-rules')!;
+const order = document.querySelector<HTMLSelectElement>('#read-order')!;
+const clips = document.querySelector<HTMLInputElement>('#tail-clips')!;
+const utrToggle = document.querySelector<HTMLButtonElement>('#show-utrs')!;
+const reverseView = document.querySelector<HTMLButtonElement>('#reverse-view')!;
+const utrDownload = document.querySelector<HTMLAnchorElement>('#utr-bed')!;
+const utrHelp = document.querySelector<HTMLParagraphElement>('#utr-help')!;
+const saveSessionButton = document.querySelector<HTMLButtonElement>('#save-session')!;
+const openSessionButton = document.querySelector<HTMLButtonElement>('#open-session')!;
+const shareButton = document.querySelector<HTMLButtonElement>('#share-locus')!;
+const sessionFile = document.querySelector<HTMLInputElement>('#session-file')!;
+const reset = document.querySelector<HTMLButtonElement>('#reset')!;
+const datasetForm = document.querySelector<HTMLFormElement>('#dataset-form')!;
+const datasetFields = document.querySelector<HTMLFieldSetElement>('#dataset-fields')!;
+const datasetStatus = document.querySelector<HTMLParagraphElement>('#dataset-status')!;
+const bamInput = document.querySelector<HTMLInputElement>('#dataset-bam-files')!;
+const chooseBam = document.querySelector<HTMLButtonElement>('#choose-bam')!;
+const bamSummary = document.querySelector<HTMLParagraphElement>('#dataset-bam-summary')!;
+const bamList = document.querySelector<HTMLUListElement>('#dataset-bam-list')!;
+const gtfInput = document.querySelector<HTMLInputElement>('#dataset-gtf')!;
+const browserHost = document.querySelector<HTMLDivElement>('#browser')!;
+const notification = document.querySelector<HTMLElement>('#viewer-notification')!;
+const notificationMessage = document.querySelector('#notification-message')!;
+const appearance = setupAppearance(browserHost);
+document.querySelector('#dismiss-notification')!.addEventListener('click', () => { notification.hidden = true; });
+
+function notify(message: string) {
+  notification.hidden = false;
+  notificationMessage.textContent = message;
+}
+
+const demo: Dataset = {
+  id: sessionDataset,
+  reference: {
+    id: 'grch38-chr17', name: 'GRCh38', fastaURL: referenceURL, wholeGenomeView: false,
+    ...{format: 'chromsizes'},
+  },
+  model: parseGeneModel(annotation, 'CSNK1D'),
+  defaultTranscript: 'ENST00000314028.11',
+  annotation: gtfURL,
+  featureLabelField: 'transcript_name',
+  samples: [{bam: bamURL, index: baiURL, name: 'D7 direct RNA reads'}],
+  description: 'GRCh38 · D7 NGN2 neuron · Direct RNA-seq',
+  demo: true,
+};
+
+interface IgvReference {
+  loadChromosome(chr: string): Promise<{name?: string; bpLength: number} | undefined>;
+  getChromosome(chr: string): {bpLength: number} | undefined;
+  getAliasRecord(chr: string): Promise<Record<string, string | number> | undefined>;
+  getSequence(chr: string, start: number, end: number): Promise<string | undefined>;
+}
+
+let active: {dispose(): void; isBusy(): boolean} | undefined;
+const annotationId = 'gene-models';
+
+const queries = {
+  included: {label: 'Included', matches: includesExon},
+  skipped: {label: 'Skipped', matches: skipsExon},
+};
+
+function exonLabel(exon: Exon) {
+  return exon.exonNumber ? `Exon ${exon.exonNumber}` : 'Exon';
+}
+
+function showError(error: unknown) {
+  status.textContent = error instanceof Error ? error.message : String(error);
+  status.classList.add('error');
+}
+
+async function start(dataset: Dataset) {
+  const {locus, geneName, exonsByTranscript} = dataset.model;
+  const transcripts = Array.from(exonsByTranscript, ([id, exons]) => {
+    const {transcriptName, geneName} = exons[0];
+    const label = transcriptName ? `${transcriptName} · ${id}` : id;
+    const inView = exons.some(exon => exon.start < locus.end && exon.end > locus.start);
+    return {id, inView, label: dataset.region ? `${geneName} · ${label}` : label};
+  }).sort((a, b) => a.label.localeCompare(b.label, undefined, {numeric: true}));
+  const defaultTranscript = dataset.defaultTranscript ?? transcripts.find(transcript => transcript.inView)?.id
+    ?? transcripts[0]?.id ?? '';
+  const defaultUtrs = !dataset.demo && !dataset.shared && dataset.reference.id === 'hg38';
+  const pasCatalog = dataset.demo || dataset.shared?.demoPas ? csnk1dPolyA
+    : dataset.shared?.pas ? parseCatalog(dataset.shared.pas) : defaultUtrs ? await loadHg38PolyA() : undefined;
+  const knownExons = new Map(Array.from(exonsByTranscript.values()).flat().map(exon => [exonId(exon), exon]));
+  const knownSites = new Map((pasCatalog?.sites ?? []).map(site => [site.id, site]));
+  const exonIds = new Set(knownExons.keys());
+  const pasIds = new Set(knownSites.keys());
+  const region = `${locus.chr}:${locus.start + 1}-${locus.end}`;
+  const mount = document.createElement('div');
+  mount.className = 'browser-loading';
+  browserHost.append(mount);
+  const geneConfig = {
+    id: annotationId,
+    name: dataset.region ? 'Gene models' : `${geneName} gene models`,
+    order: 0,
+    type: 'annotation',
+    format: 'gtf',
+    indexed: false,
+    displayMode: 'SQUISHED',
+    height: 220,
+    color: trackColors.genes.light,
+    nameField: dataset.featureLabelField,
+    squishedRowHeight: 8,
+    margin: 28,
+    featureHeight: 12,
+    removable: false,
+    // IGV accepts a File here, while the published type only declares URLs.
+    url: dataset.annotation as string,
+  } as const;
+  let openedBrowser: Browser | undefined;
+  let catalogChromosome = locus.chr;
+  const originals: {name: string; track: Tracks.Track; config: LocalBamConfig; chr: string}[] = [];
+  try {
+    openedBrowser = await igv.createBrowser(mount, {
+      reference: dataset.reference as ReferenceGenome,
+      locus: region,
+      ...{showIdeogram: false, showSequence: !dataset.demo, loadDefaultGenomes: false, showCircularView: false},
+      tracks: [geneConfig],
+    }).catch(error => {
+      if (dataset.demo) throw error;
+      throw new Error(`Could not open the ${dataset.reference.id} reference. Check your internet connection and the GTF coordinates.`,
+        {cause: error});
+    });
+    const reference = (openedBrowser as unknown as {genome: IgvReference}).genome;
+    if (dataset.shared) limitSharedNavigation(openedBrowser, locus);
+    if (!dataset.demo) {
+      const chromosome = await reference.loadChromosome(locus.chr);
+      if (!chromosome || locus.end > chromosome.bpLength) {
+        throw new Error(`${region} is outside the selected reference assembly.`);
+      }
+      catalogChromosome = chromosome.name ?? locus.chr;
+    }
+    const aliases = new Set([locus.chr, ...Object.values(await reference.getAliasRecord(locus.chr) ?? {})]);
+    for (const [sample, data] of dataset.samples.entries()) {
+      const config: LocalBamConfig = {
+        name: data.name,
+        type: 'alignment',
+        format: 'bam',
+        url: data.bam,
+        indexURL: data.index,
+        indexed: data.empty ? false : undefined,
+        visibilityWindow: 100_000,
+        samplingDepth: 1000,
+        height: 340,
+        color: '#527da4',
+        viewAsPairs: false,
+        filter: {vendorFailed: false, duplicates: false},
+        showMismatches: false,
+      };
+      const track = await openedBrowser.loadTrack(localBamConfig({...config, order: sample + 2, removable: false}))
+        .catch(error => {
+          throw new Error(`Could not read ${data.name}. Check that the BAM is coordinate-sorted and its .bai matches.`,
+            {cause: error});
+        });
+      if (!track) throw new Error(`Could not open the BAM track for ${data.name}.`);
+      let chr = locus.chr;
+      if (!dataset.demo) {
+        const chromosomes = await getBamChromosomes(track);
+        const match = chromosomes.includes(locus.chr) ? locus.chr : chromosomes.find(name => aliases.has(name));
+        if (!match) throw new Error(`${data.name} has no reference sequence matching chromosome ${locus.chr}.`);
+        chr = match;
+      }
+      originals.push({name: data.name, track, config, chr});
+    }
+  } catch (error) {
+    if (openedBrowser) igv.removeBrowser(openedBrowser);
+    mount.remove();
+    throw error;
+  }
+
+  const browser = openedBrowser;
+  const reference = (browser as unknown as {genome: IgvReference}).genome;
+  const sessionContext = {
+    dataset: dataset.id,
+    genome: dataset.demo ? 'GRCh38' : dataset.reference.id!,
+    hasPas: Boolean(pasCatalog),
+    chromosomeLength: (chr: string) => reference.getChromosome(chr)?.bpLength ?? 0,
+    transcriptIds: new Set(exonsByTranscript.keys()),
+    sampleCount: originals.length,
+  };
+  const removeHeaders = installReadTrackHeaders(browser);
+  const orientation = installOrientation(browser);
+  const [geneTrack] = browser.findTracks('id', annotationId);
+  const trackAppearance = installTrackAppearance(browser, appearance);
+  trackAppearance.styleTrack(geneTrack, trackColors.genes);
+  const comparisonTracks = new Map<string, {track: Tracks.Track; recipe: ComparisonTrack}>();
+  let utrTrack: Tracks.Track | undefined;
+  let utrBedUrl: string | undefined;
+  let selectedPas: PolyASite | undefined;
+  let repaintUtrs: (() => void) | undefined;
+  let exonRules: ExonRule[] = [];
+  let exonChoiceTrack: Tracks.Track | undefined;
+  let displayedChoiceTranscript: string | undefined;
+  let updatingExonChoices = false;
+  let adding = false;
+  let updatingTailView = false;
+  let updatingUtrs = false;
+  let restoringSession = false;
+  let sharing = false;
+  let tailView: TailView = {order: 'position', showTailClips: false};
+  const samples = originals.map(original => {
+    const polyALocus: PolyALocus = pasCatalog?.candidates ? {
+      sites: pasCatalog.sites,
+      candidates: (chr, strand, position, tolerance) => pasCatalog.candidates!(
+        chr === original.chr ? catalogChromosome : chr, strand, position, tolerance,
+      ),
+    } : pasCatalog ?? {chr: original.chr, strand: locus.strand, sites: []};
+    const prepareReadTrack = (track: Tracks.Track, fixedPas = false) => addTailView(track, polyALocus, () => tailView, fixedPas);
+    const addReadTrack = createComparisonTrackAdder(browser, original.track);
+    prepareReadTrack(original.track);
+    trackAppearance.styleTrack(original.track, trackColors.original);
+    return {...original, polyALocus, prepareReadTrack, addReadTrack};
+  });
+
+  function setStatus(message: string) {
+    status.classList.remove('error');
+    status.textContent = message;
+  }
+
+  function showOriginal() {
+    if (samples.length > 1) {
+      const counts = samples.map(({track, name}) => {
+        const count = countLoadedAlignments(track);
+        return count === undefined ? undefined : `${name}: ${count}`;
+      });
+      setStatus(counts.every(count => count !== undefined)
+        ? `Loaded alignments · ${counts.join(' · ')}`
+        : `Showing ${samples.length} original BAM tracks. Zoom in if the view is wider than 100 kb.`);
+      return;
+    }
+    const originalCount = countLoadedAlignments(samples[0].track);
+    setStatus(originalCount === undefined
+      ? 'Showing the original read track. Zoom in if the view is wider than 100 kb.'
+      : `Showing all ${originalCount} alignments in the original track.`);
+  }
+
+  function comparisonPresent(recipe: ComparisonRecipe) {
+    return samples.every((_, sample) => comparisonTracks.has(sessionTrackKey({...recipe, sample})));
+  }
+
+  function isBusy() {
+    return adding || updatingTailView || updatingUtrs || updatingExonChoices || restoringSession || sharing;
+  }
+
+  function draftedCombination(): ComparisonRecipe | undefined {
+    const pas = selectedPas?.id;
+    if (exonRules.length >= 2) return {kind: 'exon-combination', rules: exonRules, pas};
+    if (exonRules.length === 1) return {kind: 'exon', ...exonRules[0], pas};
+    if (pas) return {kind: 'pas', pas};
+  }
+
+  function updateButtons() {
+    const busy = isBusy();
+    order.disabled = clips.disabled = reverseView.disabled = busy;
+    utrToggle.disabled = busy || !pasCatalog;
+    saveSessionButton.disabled = openSessionButton.disabled = busy;
+    shareButton.disabled = busy;
+    reset.disabled = busy || (!selectedPas && exonRules.length === 0 && comparisonTracks.size === 0);
+
+    exonChoiceTranscript.disabled = busy;
+    const draft = draftedCombination();
+    clearCombinationRules.disabled = busy || (exonRules.length === 0 && !selectedPas);
+    addCombinationButton.disabled = busy || !draft || comparisonPresent(draft);
+    for (const button of exonRuleList.querySelectorAll('button')) button.disabled = busy;
+
+  }
+
+  function renderCombinationRules() {
+    exonRuleList.replaceChildren();
+    exonRuleList.hidden = exonRules.length === 0 && !selectedPas;
+
+    function addRule(label: string, className: string, removeRule: () => void) {
+      const item = document.createElement('li');
+      item.textContent = label;
+      item.className = className;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', `Remove ${label}`);
+      remove.addEventListener('click', () => {
+        removeRule();
+        renderCombinationRules();
+      });
+      item.append(remove);
+      exonRuleList.append(item);
+    }
+
+    for (const rule of exonRules) {
+      const exon = knownExons.get(rule.exon)!;
+      addRule(`${exonLabel(exon)} ${rule.query} · ${exon.transcriptId}`, `rule-${rule.query}`, () => {
+        exonRules = exonRules.filter(candidate => candidate !== rule);
+      });
+    }
+    if (selectedPas) {
+      addRule(selectedPas.label, 'rule-pas', () => {
+        selectedPas = undefined;
+        renderPasSelection();
+      });
+    }
+    if (exonChoiceTrack) repaintExonChoices(exonChoiceTrack);
+    updateButtons();
+  }
+
+  function currentExonRule(id: string) {
+    const interval = exonIntervalId(id);
+    return exonRules.find(rule => exonIntervalId(rule.exon) === interval);
+  }
+
+  function cycleExonRule(exon: string) {
+    const rule = currentExonRule(exon);
+    if (!rule) exonRules = [...exonRules, {exon, query: 'included'}];
+    else if (rule.query === 'included') {
+      exonRules = exonRules.map(item => item === rule ? {exon, query: 'skipped'} : item);
+    } else exonRules = exonRules.filter(item => item !== rule);
+    renderCombinationRules();
+  }
+
+  async function showExonChoices() {
+    const transcript = exonChoiceTranscript.value;
+    const exons = exonsByTranscript.get(transcript)!;
+    if (!exonChoiceTrack) {
+      exonChoiceTrack = await loadExonChoices(browser, exons, id => currentExonRule(id)?.query, () => appearance.dark);
+      trackAppearance.styleTrack(exonChoiceTrack);
+      repaintExonChoices(exonChoiceTrack);
+    } else if (displayedChoiceTranscript !== transcript) {
+      await updateExonChoices(exonChoiceTrack, exons);
+    }
+    displayedChoiceTranscript = transcript;
+    return exonChoiceTrack;
+  }
+
+  function removeExonChoices() {
+    const track = exonChoiceTrack;
+    exonChoiceTrack = undefined;
+    displayedChoiceTranscript = undefined;
+    if (track) browser.removeTrack(track);
+  }
+
+  async function syncExonChoices(showUtrs = false) {
+    if (restoringSession || updatingExonChoices) return;
+    updatingExonChoices = true;
+    updateButtons();
+    try {
+      if (exonBuilder.open) await showExonChoices();
+      if (pasCatalog && exonBuilder.open && showUtrs && !utrTrack) await loadUtrs();
+      if (!exonBuilder.open) removeExonChoices();
+    } catch (error) {
+      showError(error);
+    } finally {
+      updatingExonChoices = false;
+      renderPasSelection();
+      updateButtons();
+    }
+  }
+
+  function comparisonQuery(recipe: ComparisonRecipe, sample = 0) {
+    const {chr, polyALocus} = samples[sample];
+    const site = recipe.pas ? knownSites.get(recipe.pas) : undefined;
+    const matchesPas = (read: TailAlignment) => !site || polyAEvidence(read, polyALocus).site === site;
+    const matchExon = (id: string) => {
+      const exon = knownExons.get(id)!;
+      return exon.chr === locus.chr ? {...exon, chr} : exon;
+    };
+    if (recipe.kind === 'exon-combination') {
+      const rules = recipe.rules.map(rule => ({
+        exon: matchExon(rule.exon),
+        query: rule.query,
+        matches: queries[rule.query].matches,
+      }));
+      const sameTranscript = rules.every(rule => rule.exon.transcriptId === rules[0].exon.transcriptId);
+      const labels = rules.map(({exon, query}, index) => {
+        const name = index === 0 ? exonLabel(exon) : exonLabel(exon).toLowerCase();
+        return sameTranscript ? `${name} ${query}` : `${name} ${query} (${exon.transcriptId})`;
+      });
+      const exonPattern = labels.join(' + ');
+      const label = sameTranscript ? `${exonPattern} · ${rules[0].exon.transcriptId}` : exonPattern;
+      return {
+        label: site ? `${label} · ${site.label}` : label,
+        colors: trackColors.combined,
+        matches: (read: TailAlignment) => rules.every(rule => rule.matches(read, rule.exon)) && matchesPas(read),
+      };
+    }
+
+    if (recipe.kind === 'pas') {
+      return {label: site!.label, colors: trackColors.pas, matches: matchesPas};
+    }
+
+    const exon = matchExon(recipe.exon);
+    const {label, matches} = queries[recipe.query];
+    const exonTrackLabel = `${label} ${exonLabel(exon).toLowerCase()} · ${exon.transcriptId}`;
+    return {
+      label: site ? `${exonTrackLabel} · ${site.label}` : exonTrackLabel,
+      colors: trackColors[recipe.query],
+      matches: (read: TailAlignment) => matches(read, exon) && matchesPas(read),
+    };
+  }
+
+  async function loadComparison(recipe: ComparisonTrack) {
+    const {name, config, addReadTrack, prepareReadTrack} = samples[recipe.sample];
+    const {label, colors, matches} = comparisonQuery(recipe, recipe.sample);
+    const result = await addReadTrack(localBamConfig({
+      ...config,
+      name: `${name} · ${label}`,
+      height: 220,
+      color: colors.light,
+    }), matches, track => {
+      prepareReadTrack(track, Boolean(recipe.pas));
+      trackAppearance.styleTrack(track, colors);
+    });
+    comparisonTracks.set(sessionTrackKey(recipe), {track: result.track, recipe});
+    return {...result, label};
+  }
+
+  async function addComparison(recipe: ComparisonRecipe, reportEmpty = false) {
+    if (isBusy() || comparisonPresent(recipe)) return;
+
+    adding = true;
+    notification.hidden = true;
+    updateButtons();
+    const added: Tracks.Track[] = [];
+    try {
+      const {label} = comparisonQuery(recipe);
+      setStatus(`Adding ${label}…`);
+      const results: string[] = [];
+      const emptySamples: string[] = [];
+      for (const [sample, {name}] of samples.entries()) {
+        const description = {...recipe, sample};
+        if (comparisonTracks.has(sessionTrackKey(description))) continue;
+        const {track, counts} = await loadComparison(description);
+        added.push(track);
+        if (counts?.shown === 0) emptySamples.push(name);
+        if (samples.length === 1) {
+          setStatus(counts
+            ? `${label} added with ${counts.shown} of ${counts.total} loaded alignments.`
+            : `${label} added.`);
+        } else {
+          results.push(counts ? `${name}: ${counts.shown} of ${counts.total}` : name);
+        }
+      }
+      if (results.length) setStatus(`${label} added · ${results.join(' · ')}`);
+      if (reportEmpty && emptySamples.length) {
+        notify(emptySamples.length === samples.length ? 'No loaded reads match this combination.'
+          : `No loaded reads match this combination in ${emptySamples.join(', ')}.`);
+      }
+    } catch (error) {
+      for (const track of added) browser.removeTrack(track);
+      showError(error);
+    } finally {
+      adding = false;
+      updateButtons();
+    }
+  }
+
+  function updateUtrControls() {
+    utrToggle.hidden = !pasCatalog;
+    utrToggle.textContent = utrTrack ? 'Hide 3′ UTRs' : 'Show 3′ UTRs';
+    utrToggle.setAttribute('aria-pressed', String(Boolean(utrTrack)));
+    utrDownload.hidden = utrHelp.hidden = !utrTrack;
+  }
+
+  function renderPasSelection() {
+    utrHelp.textContent = selectedPas
+      ? `Selected ${selectedPas.label}`
+      : exonBuilder.open ? 'Click a PAS in the 3′ UTR track to add it to the combination.'
+        : 'Click a PAS in the 3′ UTR track to open its reads.';
+    utrHelp.toggleAttribute('data-selected', Boolean(selectedPas));
+    repaintUtrs?.();
+  }
+
+  async function loadUtrs() {
+    let url = hg38UtrBed;
+    if (dataset.shared || dataset.demo) {
+      utrBedUrl ??= URL.createObjectURL(new Blob(
+        [dataset.shared?.bed ?? makeUtrBed(annotation, defaultTranscript, csnk1dPolyA)], {type: 'text/plain'},
+      ));
+      url = utrBedUrl;
+    }
+    utrTrack = await browser.loadTrack({
+      name: dataset.demo || dataset.shared?.demoPas ? 'CSNK1D 3′ UTRs' : 'hg38 3′ UTRs · D0/D7 PAS',
+      type: 'annotation',
+      format: 'bed',
+      url,
+      indexed: false,
+      visibilityWindow: 100_000,
+      order: 1,
+      displayMode: 'EXPANDED',
+      expandedRowHeight: 35,
+      autoHeight: true,
+      color: '#5b4b99',
+      ...{margin: 28, featureHeight: 12},
+    });
+    if (!utrTrack) throw new Error('Could not open the 3′ UTR track.');
+    trackAppearance.styleTrack(utrTrack, trackColors.pas);
+    utrDownload.href = url;
+    utrDownload.download = dataset.demo ? 'CSNK1D.3utr.bed' : 'hg38-tandem-utrs.bed';
+    repaintUtrs = styleUtrTrack(utrTrack, () => selectedPas?.id, id => knownSites.get(id)?.label, () => appearance.dark);
+    updateUtrControls();
+    renderPasSelection();
+    return utrTrack;
+  }
+
+  async function toggleUtrs() {
+    if (isBusy()) return;
+    if (utrTrack) {
+      browser.removeTrack(utrTrack);
+      return;
+    }
+
+    updatingUtrs = true;
+    updateButtons();
+    try {
+      await loadUtrs();
+    } catch (error) {
+      showError(error);
+    } finally {
+      updatingUtrs = false;
+      updateButtons();
+    }
+  }
+
+  function removeComparisons() {
+    for (const {track} of comparisonTracks.values()) browser.removeTrack(track);
+  }
+
+  function showAllReads() {
+    selectedPas = undefined;
+    exonRules = [];
+    renderCombinationRules();
+    renderPasSelection();
+    removeComparisons();
+    notification.hidden = true;
+    showOriginal();
+  }
+
+  function selectFeature(
+    track: Tracks.Track, _popover?: unknown, position?: number,
+    features?: {name?: string; exonId?: string}[],
+  ) {
+    if (restoringSession) return false;
+    if (track === exonChoiceTrack) {
+      if (!isBusy() && features?.length && position !== undefined) {
+        const exons = features.flatMap(feature => {
+          const exon = feature.exonId && knownExons.get(feature.exonId);
+          return exon ? [exon] : [];
+        });
+        const exon = exons.find(item => item.start <= position && position < item.end)
+          ?? (exons.length === 1 ? exons[0] : undefined);
+        if (exon) cycleExonRule(exonId(exon));
+      }
+      return false;
+    }
+    if (track === utrTrack) {
+      const site = features?.map(feature => knownSites.get(feature.name ?? '')).find(Boolean);
+      if (site) {
+        if (isBusy()) return false;
+        selectedPas = exonBuilder.open && selectedPas === site ? undefined : site;
+        renderPasSelection();
+        renderCombinationRules();
+        if (exonBuilder.open) return false;
+        const recipe = {kind: 'pas', pas: site.id} as const;
+        if (comparisonPresent(recipe)) setStatus(`${site.label} is already open.`);
+        else void addComparison(recipe);
+        return false;
+      }
+    }
+  }
+
+  browser.on('trackclick', selectFeature);
+  browser.on('trackremoved', () => {
+    const tracks = new Set(browser.findTracks(() => true));
+    if (utrTrack && !tracks.has(utrTrack)) {
+      utrTrack = repaintUtrs = undefined;
+      updateUtrControls();
+    }
+    for (const [key, {track, recipe}] of comparisonTracks) {
+      if (tracks.has(track)) continue;
+      comparisonTracks.delete(key);
+      if (!exonBuilder.open && recipe.kind === 'pas' && selectedPas?.id === recipe.pas) {
+        selectedPas = undefined;
+        renderPasSelection();
+        renderCombinationRules();
+      }
+      if (restoringSession) continue;
+      if (comparisonTracks.size === 0) showOriginal();
+      else setStatus(`${comparisonTracks.size} comparison ${comparisonTracks.size === 1 ? 'track' : 'tracks'} open.`);
+    }
+    updateButtons();
+  });
+  const ui = new AbortController();
+  const events = {signal: ui.signal};
+  exonBuilder.addEventListener('toggle', () => void syncExonChoices(true), events);
+  exonChoiceTranscript.addEventListener('change', () => void syncExonChoices(), events);
+  clearCombinationRules.addEventListener('click', () => {
+    exonRules = [];
+    selectedPas = undefined;
+    renderPasSelection();
+    renderCombinationRules();
+  }, events);
+  addCombinationButton.addEventListener('click', () => {
+    const draft = draftedCombination();
+    if (draft) void addComparison(draft, true);
+  }, events);
+  reset.addEventListener('click', showAllReads, events);
+  utrToggle.addEventListener('click', () => void toggleUtrs(), events);
+
+  async function updateTailView() {
+    updatingTailView = true;
+    updateButtons();
+    try {
+      tailView = {order: order.value as ReadOrder, showTailClips: clips.checked};
+      await refreshReadTracks(browser, [...samples.map(({track}) => track),
+        ...Array.from(comparisonTracks.values(), ({track}) => track)]);
+    } catch (error) {
+      showError(error);
+    } finally {
+      updatingTailView = false;
+      updateButtons();
+    }
+  }
+
+  function captureSession(): ViewerSession {
+    const descriptions = new Map<Tracks.Track, SessionTrack>([[geneTrack, {kind: 'genes'}]]);
+    for (const [sample, {track}] of samples.entries()) descriptions.set(track, {kind: 'original', sample});
+    if (utrTrack) descriptions.set(utrTrack, {kind: 'utrs'});
+    if (exonChoiceTrack) descriptions.set(exonChoiceTrack, {kind: 'exon-choices'});
+    for (const {track, recipe} of comparisonTracks.values()) descriptions.set(track, recipe);
+
+    return {
+      version: sessionVersion,
+      dataset: sessionContext.dataset,
+      genome: sessionContext.genome,
+      loci: captureLoci(browser.currentLoci()),
+      reversed: orientation.reversed,
+      tailView,
+      selectedPas: selectedPas?.id,
+      exonRules,
+      exonChoiceTranscript: exonChoiceTranscript.value || undefined,
+      tracks: browser.findTracks(track => descriptions.has(track)).map(track => descriptions.get(track)!),
+    };
+  }
+
+  function saveSession() {
+    try {
+      const data = JSON.stringify(captureSession(), null, 2);
+      parseSession(data, exonIds, pasIds, sessionContext);
+      const url = URL.createObjectURL(new Blob([data + '\n'], {type: 'application/json'}));
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = `${geneName.replaceAll(':', '_')}.session.json`;
+      download.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus(`Saved ${download.download}.`);
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function exportLocus() {
+    if (isBusy() || dataset.shared) return;
+    sharing = true;
+    updateButtons();
+    try {
+      setStatus('Preparing the shared locus…');
+      const session = captureSession();
+      const interval = session.loci.length === 1 && parseLocus(session.loci[0]);
+      if (!interval || interval.end - interval.start > 1_000_000) {
+        throw new Error('Open a single window of 1 Mb or less to share a locus.');
+      }
+      const chromosome = await reference.loadChromosome(interval.chr);
+      if (!chromosome) throw new Error('Could not find the chromosome for this window.');
+      const bamChromosomes = await Promise.all(samples.map(async sample => {
+        if (interval.chr === locus.chr || interval.chr === catalogChromosome) return sample.chr;
+        const aliases = new Set([interval.chr, ...Object.values(await reference.getAliasRecord(interval.chr) ?? {})]);
+        const chr = (await getBamChromosomes(sample.track)).find(name => aliases.has(name));
+        if (!chr) throw new Error(`${sample.name} does not contain ${interval.chr}.`);
+        return chr;
+      }));
+      let sequence = await reference.getSequence(interval.chr, interval.start, interval.end);
+      if (!sequence && dataset.demo) {
+        const params = new URLSearchParams({genome: 'hg38', chrom: interval.chr,
+          start: String(interval.start), end: String(interval.end)});
+        const response = await fetch(`https://api.genome.ucsc.edu/getData/sequence?${params}`);
+        if (response.ok) sequence = (await response.json()).dna;
+      }
+      if (sequence?.length !== interval.end - interval.start) {
+        throw new Error('Could not retrieve the complete reference sequence for this window.');
+      }
+      const getText = async (url: string) => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Could not read the 3′ UTR catalog for export.');
+        return response.text();
+      };
+      const [bed, pas] = await Promise.all(pasCatalog
+        ? dataset.demo ? [makeUtrBed(annotation, defaultTranscript, csnk1dPolyA), undefined]
+          : [getText(hg38UtrBed), getText(hg38PasMetadata)]
+        : [undefined, undefined]);
+      const {createLocusZip} = await import('./shareExport');
+      const zip = await createLocusZip({
+        dataset, session, locus: interval, chromosomeLength: chromosome.bpLength,
+        sequence, bamChromosomes, bed, pas, onStatus: setStatus,
+      });
+      const url = URL.createObjectURL(new Blob([new Uint8Array(zip)], {type: 'application/zip'}));
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = `${locusString(interval).replace(':', '_')}.long-read-viewer.zip`;
+      download.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus(`Saved ${download.download}.`);
+    } catch (error) {
+      showError(error);
+    } finally {
+      sharing = false;
+      updateButtons();
+    }
+  }
+
+  async function restoreSession(session: ViewerSession) {
+    removeComparisons();
+    // Sessions from the separate gene-model picker can have a selected exon without a draft rule.
+    const legacyExon = session.selectedExon && !session.exonRules.length ? knownExons.get(session.selectedExon) : undefined;
+    exonChoiceTranscript.value = legacyExon?.transcriptId ?? session.exonChoiceTranscript ?? defaultTranscript;
+    const hasChoiceTrack = session.tracks.some(track => track.kind === 'exon-choices');
+    exonBuilder.open = hasChoiceTrack || Boolean(legacyExon);
+    if (!exonBuilder.open) removeExonChoices();
+    if (utrTrack && !session.tracks.some(track => track.kind === 'utrs')) browser.removeTrack(utrTrack);
+    tailView = session.tailView;
+    order.value = tailView.order;
+    clips.checked = tailView.showTailClips;
+    const search = browser.search as unknown as (loci: string) => Promise<boolean>;
+    if (!await search.call(browser, session.loci.join(' '))) {
+      throw new Error('The saved genomic location could not be opened.');
+    }
+    setOrientation(session.reversed);
+
+    for (const [index, description] of session.tracks.entries()) {
+      let track: Tracks.Track;
+      switch (description.kind) {
+        case 'genes': track = geneTrack; break;
+        case 'original': track = samples[description.sample].track; break;
+        case 'utrs': track = utrTrack ?? await loadUtrs(); break;
+        case 'exon-choices': track = await showExonChoices(); break;
+        case 'pas':
+        case 'exon':
+        case 'exon-combination':
+          ({track} = await loadComparison(description));
+          break;
+      }
+      Object.assign(track, {order: index});
+    }
+    if (legacyExon && !hasChoiceTrack) await showExonChoices();
+    (browser as unknown as {reorderTracks(): void}).reorderTracks();
+    selectedPas = session.selectedPas ? knownSites.get(session.selectedPas) : undefined;
+    exonRules = legacyExon ? [{exon: exonId(legacyExon), query: 'included'}] : session.exonRules;
+    renderCombinationRules();
+    renderPasSelection();
+  }
+
+  async function openSession(file: File) {
+    if (isBusy()) return;
+    restoringSession = true;
+    updateButtons();
+    try {
+      const session = parseSession(await file.text(), exonIds, pasIds, sessionContext);
+      const previous = captureSession();
+      setStatus('Opening session…');
+      try {
+        await restoreSession(session);
+      } catch (error) {
+        await restoreSession(previous);
+        throw error;
+      }
+      setStatus(`Opened ${file.name}.`);
+    } catch (error) {
+      showError(error);
+    } finally {
+      restoringSession = false;
+      updateButtons();
+    }
+  }
+
+  saveSessionButton.addEventListener('click', saveSession, events);
+  shareButton.addEventListener('click', () => void exportLocus(), events);
+  openSessionButton.addEventListener('click', () => sessionFile.click(), events);
+  sessionFile.addEventListener('change', () => {
+    const file = sessionFile.files?.[0];
+    sessionFile.value = '';
+    if (file) void openSession(file);
+  }, events);
+
+  order.addEventListener('change', () => void updateTailView(), events);
+  clips.addEventListener('change', () => void updateTailView(), events);
+  function setOrientation(reversed: boolean) {
+    orientation.setReversed(reversed);
+    reverseView.setAttribute('aria-pressed', String(reversed));
+  }
+  reverseView.addEventListener('click', () => setOrientation(!orientation.reversed), events);
+
+  active?.dispose();
+  active = {
+    isBusy,
+    dispose() {
+      ui.abort();
+      removeHeaders();
+      orientation.dispose();
+      trackAppearance.dispose();
+      igv.removeBrowser(browser);
+      mount.remove();
+      if (utrBedUrl) URL.revokeObjectURL(utrBedUrl);
+    },
+  };
+  mount.classList.remove('browser-loading');
+  notification.hidden = true;
+  shareButton.hidden = Boolean(dataset.shared);
+  document.querySelector<HTMLElement>('#dataset-picker')!.hidden = Boolean(dataset.shared);
+  document.querySelector('#dataset-gene')!.textContent = geneName;
+  document.querySelector('#dataset-source')!.textContent = dataset.description;
+  document.querySelector<HTMLElement>('#pas-choice-help')!.hidden = !pasCatalog;
+  exonBuilder.querySelector('summary')!.textContent = pasCatalog
+    ? 'Build an exon–UTR combination' : 'Build an exon combination';
+  exonBuilder.hidden = !transcripts.length;
+  exonBuilder.open = false;
+  exonChoiceTranscript.replaceChildren(...transcripts.map(({id, label}) => new Option(label, id)));
+  exonChoiceTranscript.value = defaultTranscript;
+  const pasOrder = order.querySelector<HTMLOptionElement>('option[value="pas"]')!;
+  pasOrder.hidden = pasOrder.disabled = !pasCatalog;
+  order.value = 'position';
+  clips.checked = false;
+  setOrientation(false);
+  utrDownload.removeAttribute('href');
+  updateUtrControls();
+  renderCombinationRules();
+  showOriginal();
+  if (defaultUtrs) await loadUtrs();
+  trackAppearance.repaint();
+  await updateTailView();
+  if (dataset.shared) {
+    const session = parseSession(JSON.stringify(dataset.shared.session), exonIds, pasIds, sessionContext);
+    restoringSession = true;
+    try {
+      await restoreSession(session);
+      setStatus(`Shared window · ${region}`);
+    } finally {
+      restoringSession = false;
+      updateButtons();
+    }
+  }
+}
+
+let changingDataset = false;
+
+async function loadDataset(prepare: () => Dataset | Promise<Dataset>, initialLoad = false) {
+  if (changingDataset) return;
+  datasetStatus.classList.remove('error');
+  if (active?.isBusy()) {
+    datasetStatus.textContent = 'Wait for the current track operation to finish, then load the dataset.';
+    return;
+  }
+  changingDataset = true;
+  datasetFields.disabled = true;
+  const viewerControls = document.querySelectorAll<HTMLElement>('header .actions, .query, #read-customizations, #reverse-view, #browser');
+  viewerControls.forEach(element => { element.inert = true; });
+  datasetStatus.textContent = initialLoad ? 'Opening viewer…' : 'Reading the selected GTF…';
+  try {
+    const dataset = await prepare();
+    if (!dataset.demo) datasetStatus.textContent = 'Opening the reference and BAM tracks…';
+    await start(dataset);
+    datasetStatus.textContent = dataset.demo
+      ? '' : `Loaded ${dataset.model.geneName}.`;
+  } catch (error) {
+    datasetStatus.textContent = error instanceof Error ? error.message : String(error);
+    datasetStatus.classList.add('error');
+    if (!active) showError(error);
+  } finally {
+    viewerControls.forEach(element => { element.inert = false; });
+    datasetFields.disabled = false;
+    changingDataset = false;
+  }
+}
+
+const selectedBams = new Map<string, {bam: File; index?: File}>();
+function clearDatasetError() {
+  if (datasetStatus.classList.contains('error')) {
+    datasetStatus.classList.remove('error');
+    datasetStatus.textContent = '';
+  }
+}
+
+function renderBamSelection() {
+  bamList.hidden = selectedBams.size === 0;
+  bamSummary.textContent = selectedBams.size
+    ? `${selectedBams.size} BAM ${selectedBams.size === 1 ? 'file' : 'files'} selected.`
+    : 'Select BAM files and their matching .bai files.';
+  bamList.replaceChildren(...[...selectedBams.values()].map(({bam, index}) => {
+    const row = document.createElement('li');
+    const description = document.createElement('div');
+    const bamName = document.createElement('span');
+    bamName.className = 'selected-file-name';
+    bamName.textContent = bamName.title = bam.name;
+    const indexName = document.createElement('span');
+    indexName.className = 'selected-file-name selected-index-name';
+    indexName.textContent = index?.name ?? 'Needs its .bai';
+    if (index) indexName.title = index.name;
+    description.append(bamName, indexName);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Remove';
+    remove.setAttribute('aria-label', `Remove ${bam.name}`);
+    remove.addEventListener('click', () => {
+      selectedBams.delete(bam.name);
+      clearDatasetError();
+      chooseBam.focus();
+      renderBamSelection();
+    });
+    row.append(description, remove);
+    return row;
+  }));
+}
+
+gtfInput.addEventListener('change', clearDatasetError);
+chooseBam.addEventListener('click', () => bamInput.click());
+bamInput.addEventListener('change', () => {
+  const files = Array.from(bamInput.files ?? []);
+  bamInput.value = '';
+  if (!files.length) return;
+  clearDatasetError();
+
+  const bams = files.filter(file => /\.bam$/i.test(file.name));
+  const nameConflict = bams.some(bam => {
+    const previous = selectedBams.get(bam.name)?.bam;
+    return previous && (previous.size !== bam.size || previous.lastModified !== bam.lastModified);
+  });
+  if (nameConflict || new Set(files.map(file => file.name)).size !== files.length) {
+    bamSummary.textContent = 'Choose files with distinct filenames so each BAM can be paired with its index.';
+    return;
+  }
+  for (const bam of bams) {
+    if (!selectedBams.has(bam.name)) selectedBams.set(bam.name, {bam});
+  }
+  const byName = new Map(files.map(file => [file.name, file]));
+  let matched = false;
+  for (const entry of selectedBams.values()) {
+    const [fullName, shortName] = bamIndexNames(entry.bam);
+    const index = byName.get(fullName) ?? byName.get(shortName);
+    if (index) {
+      entry.index = index;
+      matched = true;
+    }
+  }
+  renderBamSelection();
+  if (!bams.length && !matched) bamSummary.textContent = 'No selected index matched a BAM in the list.';
+});
+
+datasetForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (changingDataset) return;
+  const assembly = datasetForm.querySelector<HTMLSelectElement>('#dataset-assembly')!.value as Assembly;
+  const focus = datasetForm.querySelector<HTMLInputElement>('#dataset-focus')!.value.trim();
+  const featureLabelField = datasetForm.querySelector<HTMLInputElement>('#dataset-feature-label')!.value.trim()
+    || 'transcript_name';
+  const gtf = gtfInput.files?.[0];
+  const pairs: BamFiles[] = [];
+  const missing: string[] = [];
+  for (const {bam, index} of selectedBams.values()) {
+    if (index) pairs.push({bam, index});
+    else missing.push(bam.name);
+  }
+  if (pairs.length && !missing.length) {
+    void loadDataset(() => customDataset(assembly, pairs, gtf, focus, featureLabelField));
+    return;
+  }
+  datasetStatus.classList.add('error');
+  datasetStatus.textContent = missing.length
+    ? `Add the matching .bai for ${missing.join(', ')}.`
+    : 'Add at least one BAM and its matching .bai to load the reads.';
+  chooseBam.focus();
+});
+void loadDataset(() => embeddedDataset() ?? demo, true);

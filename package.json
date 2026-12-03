@@ -1,0 +1,22 @@
+{
+  "name": "long-read-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "predev": "npm run build",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node scripts/build-share-template.mjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@biowasm/aioli": "3.2.3",
+    "fflate": "0.8.2",
+    "igv": "3.8.10",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "6.4.1"
+  }
+}

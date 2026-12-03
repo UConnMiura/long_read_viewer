@@ -1,0 +1,26 @@
+.igv-logo[aria-label="Long Read Viewer"] {
+  display: grid;
+  place-items: center;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 750;
+}
+:host([data-lrv-dark]) :is(.igv-navbar, .igv-navbar-button,
+.igv-navbar .igv-navbar-left-container .igv-navbar-genomic-location .igv-locus-size-group .igv-search-container input.igv-search-input,
+.igv-track-label, .read-track-title, .igv-track-label-popover, .igv-track-label-popover__header, .igv-track-label-popover__body,
+.igv-menu-popup, .igv-menu-popup-header, .igv-menu-popup > div:not(:first-child) > div) {
+  background-color: var(--lrv-igv-surface);
+  color: var(--lrv-igv-ink);
+}
+:host([data-lrv-dark]) :is(.igv-navbar-button-clicked, .igv-menu-popup > div:not(:first-child) > div:hover) {
+  background-color: var(--lrv-igv-active);
+}
+:host([data-lrv-dark]) .read-track-title > .igv-track-label { background: transparent; }
+:host([data-lrv-dark]) :is(.igv-track-drag-column, .igv-gear-menu-column > div) { background-color: var(--lrv-igv-surface); }
+:host([data-lrv-dark]) .igv-gear-menu-column > div > div { color: #becad3; }
+:host([data-lrv-dark]) .igv-track-drag-column .igv-track-drag-handle-color { background-color: #505b66; }
+:host([data-lrv-dark]) .igv-navbar-text-button-svg-inactive rect { fill: var(--lrv-igv-surface); }
+:host([data-lrv-dark]) .igv-navbar-text-button-svg-inactive text { fill: var(--lrv-igv-ink); }
+:host([data-lrv-dark]) .igv-scrollbar-column > .read-track-scrollbar { background: #2b353e; }
+:host([data-lrv-dark]) .igv-scrollbar-column > .read-track-scrollbar > div { background: #9aabb7; border-color: #647783; }
+.igv-axis-column canvas, .igv-viewport:has(.igv-ruler-tooltip) > canvas { filter: var(--lrv-igv-axis, none); }

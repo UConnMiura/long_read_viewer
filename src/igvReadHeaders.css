@@ -1,0 +1,44 @@
+.read-track-header {
+  box-sizing: border-box;
+  flex: 0 0 25px;
+  align-self: stretch;
+  margin: 0;
+}
+.read-track-title {
+  contain: inline-size;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px 0;
+  background: #f3f6f7;
+}
+.read-track-title > .igv-track-label {
+  position: static;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #26414b;
+  font-weight: 650;
+  line-height: 18px;
+  text-align: left;
+}
+.igv-scrollbar-column > .read-track-scrollbar {
+  background: #e0e8eb;
+  border-radius: 6px;
+}
+.igv-scrollbar-column > .read-track-scrollbar > div {
+  box-sizing: border-box;
+  left: 1px;
+  width: 12px;
+  border: 1px solid #324d59;
+  border-radius: 6px;
+  background: #526f7d;
+  cursor: grab;
+}
+.igv-scrollbar-column > .read-track-scrollbar > div:hover,
+.igv-scrollbar-column > .read-track-scrollbar > div:active {
+  background: #324d59;
+}
+.igv-scrollbar-column > .read-track-scrollbar > div:active { cursor: grabbing; }
