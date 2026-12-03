@@ -17,6 +17,7 @@ header {
   margin-bottom: 22px;
 }
 h1 { font-size: 1.45rem; margin: 0 0 5px; letter-spacing: -.025em; }
+.viewer-heading { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
 .sample { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .sample span, #status { color: #485f67; }
 .query {

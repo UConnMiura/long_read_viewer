@@ -885,6 +885,7 @@ async function start(dataset: Dataset, sources?: DatasetSources<File>, resume?: 
   mount.classList.remove('browser-loading');
   notification.hidden = true;
   shareButton.hidden = Boolean(dataset.shared);
+  document.getElementById('tutorial-link')!.hidden = Boolean(dataset.shared);
   datasetPicker.hidden = Boolean(dataset.shared);
   datasetView.hidden = false;
   document.querySelector<HTMLElement>('header .actions')!.hidden = false;

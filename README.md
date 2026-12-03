@@ -14,6 +14,8 @@ Robinson JT, Thorvaldsdottir H, Turner D, Mesirov JP. “igv.js: an embeddable J
 
 ## GitHub Pages
 
+Follow the [CALM1 screenshot tutorial](https://uconnmiura.github.io/long_read_viewer/tutorial.html) to load an indexed BAM and annotations, combine exon and 3′ UTR choices, inspect poly(A) tails, and share a browsable locus.
+
 The [hosted viewer](https://uconnmiura.github.io/long_read_viewer/) opens at **Load Data**. Select your BAM, its index, and an optional GTF. For clickable 3′ UTRs, also select a matching [BED12 and PAS TSV](#3-utr-catalog-downloads-and-format). The lab demo and catalog are available in the private repository. Custom hg38 and dm6 datasets use the online UCSC reference.
 
 The manually triggered **Deploy Long Read Viewer to GitHub Pages** workflow runs `npm run build:pages`. This writes the verified public files to `dist-pages/`. The standard `npm run build` includes the lab assets and writes to `dist/`.
