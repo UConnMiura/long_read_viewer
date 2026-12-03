@@ -44,7 +44,10 @@
               <ul id="dataset-bam-list" aria-label="Selected BAM files" hidden></ul>
             </div>
             <label>Annotation (.gtf or .gtf.gz) <input id="dataset-gtf" type="file"></label>
+            <label>3′ UTR models (BED12) <input id="dataset-utr-bed" type="file" accept=".bed,.bed12"></label>
+            <label>PAS catalog (TSV) <input id="dataset-pas-tsv" type="file" accept=".tsv,.txt,text/tab-separated-values"></label>
             <p>Choose a GTF for gene searches and exon tools. A chromosome interval can open with just the BAM and index. The reference loads over the internet.</p>
+            <p>For clickable 3′ UTR filters, select both files from the same catalog and reference assembly.</p>
             <div class="actions">
               <button id="load-dataset" type="submit">Load files</button>
             </div>

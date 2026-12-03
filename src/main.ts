@@ -44,6 +44,8 @@ const chooseBam = document.querySelector<HTMLButtonElement>('#choose-bam')!;
 const bamSummary = document.querySelector<HTMLParagraphElement>('#dataset-bam-summary')!;
 const bamList = document.querySelector<HTMLUListElement>('#dataset-bam-list')!;
 const gtfInput = document.querySelector<HTMLInputElement>('#dataset-gtf')!;
+const utrBedInput = document.querySelector<HTMLInputElement>('#dataset-utr-bed')!;
+const pasTsvInput = document.querySelector<HTMLInputElement>('#dataset-pas-tsv')!;
 const browserHost = document.querySelector<HTMLDivElement>('#browser')!;
 const notification = document.querySelector<HTMLElement>('#viewer-notification')!;
 const notificationMessage = document.querySelector('#notification-message')!;
@@ -89,9 +91,11 @@ async function start(dataset: Dataset) {
   }).sort((a, b) => a.label.localeCompare(b.label, undefined, {numeric: true}));
   const defaultTranscript = dataset.defaultTranscript ?? transcripts.find(transcript => transcript.inView)?.id
     ?? transcripts[0]?.id ?? '';
-  const hg38Catalog = !dataset.demo && !dataset.shared && dataset.reference.id === 'hg38' ? bundledData.hg38 : undefined;
+  const hg38Catalog = !dataset.demo && !dataset.shared && !dataset.localUtrs && dataset.reference.id === 'hg38'
+    ? bundledData.hg38 : undefined;
   const demoCatalog = dataset.demo || dataset.shared?.demoPas ? bundledData.demo : undefined;
-  const pasCatalog = demoCatalog?.polyA ?? (dataset.shared?.pas ? parseCatalog(dataset.shared.pas) : await hg38Catalog?.load());
+  const pasCatalog = dataset.localUtrs?.catalog ?? demoCatalog?.polyA
+    ?? (dataset.shared?.pas ? parseCatalog(dataset.shared.pas) : await hg38Catalog?.load());
   const demoBed = demoCatalog && makeUtrBed(demoCatalog.annotation, demoCatalog.dataset.defaultTranscript!, demoCatalog.polyA);
   const knownExons = new Map(Array.from(exonsByTranscript.values()).flat().map(exon => [exonId(exon), exon]));
   const knownSites = new Map((pasCatalog?.sites ?? []).map(site => [site.id, site]));
@@ -481,14 +485,14 @@ async function start(dataset: Dataset) {
 
   async function loadUtrs() {
     let url = hg38Catalog?.bed;
-    const bed = dataset.shared?.bed ?? demoBed;
+    const bed = dataset.localUtrs?.bed ?? dataset.shared?.bed ?? demoBed;
     if (bed !== undefined) {
       utrBedUrl ??= URL.createObjectURL(new Blob([bed], {type: 'text/plain'}));
       url = utrBedUrl;
     }
     if (!url) throw new Error('The 3′ UTR annotation is unavailable.');
     utrTrack = await browser.loadTrack({
-      name: demoCatalog ? `${geneName} 3′ UTRs` : 'hg38 3′ UTRs',
+      name: demoCatalog ? `${geneName} 3′ UTRs` : '3′ UTRs',
       type: 'annotation',
       format: 'bed',
       url,
@@ -504,7 +508,7 @@ async function start(dataset: Dataset) {
     if (!utrTrack) throw new Error('Could not open the 3′ UTR track.');
     trackAppearance.styleTrack(utrTrack, trackColors.pas);
     utrDownload.href = url;
-    utrDownload.download = demoCatalog ? `${geneName}.3utr.bed` : 'hg38-tandem-utrs.bed';
+    utrDownload.download = demoCatalog ? `${geneName}.3utr.bed` : '3utr-models.bed';
     repaintUtrs = styleUtrTrack(utrTrack, () => selectedPas?.id, id => knownSites.get(id)?.label, () => appearance.dark);
     updateUtrControls();
     renderPasSelection();
@@ -702,7 +706,7 @@ async function start(dataset: Dataset) {
         if (!response.ok) throw new Error('Could not read the 3′ UTR catalog for export.');
         return response.text();
       };
-      const [bed, pas] = hg38Catalog
+      const [bed, pas] = dataset.localUtrs ? [dataset.localUtrs.bed, dataset.localUtrs.pas] : hg38Catalog
         ? await Promise.all([getText(hg38Catalog.bed), getText(hg38Catalog.metadata)]) : [demoBed, undefined];
       const {createLocusZip} = await import('./shareExport');
       const zip = await createLocusZip({
@@ -842,7 +846,7 @@ async function start(dataset: Dataset) {
   updateUtrControls();
   renderCombinationRules();
   showOriginal();
-  if (hg38Catalog) await loadUtrs();
+  if (hg38Catalog || dataset.localUtrs) await loadUtrs();
   trackAppearance.repaint();
   await updateTailView();
   if (dataset.shared) {
@@ -970,6 +974,14 @@ datasetForm.addEventListener('submit', event => {
   const featureLabelField = datasetForm.querySelector<HTMLInputElement>('#dataset-feature-label')!.value.trim()
     || 'transcript_name';
   const gtf = gtfInput.files?.[0];
+  const bed = utrBedInput.files?.[0];
+  const pas = pasTsvInput.files?.[0];
+  if (Boolean(bed) !== Boolean(pas)) {
+    datasetStatus.classList.add('error');
+    datasetStatus.textContent = 'Select both the 3′ UTR BED12 and the matching PAS TSV.';
+    (bed ? pasTsvInput : utrBedInput).focus();
+    return;
+  }
   const pairs: BamFiles[] = [];
   const missing: string[] = [];
   for (const {bam, index} of selectedBams.values()) {
@@ -977,7 +989,7 @@ datasetForm.addEventListener('submit', event => {
     else missing.push(bam.name);
   }
   if (pairs.length && !missing.length) {
-    void loadDataset(() => customDataset(assembly, pairs, gtf, focus, featureLabelField));
+    void loadDataset(() => customDataset(assembly, pairs, gtf, focus, featureLabelField, bed && pas ? {bed, pas} : undefined));
     return;
   }
   datasetStatus.classList.add('error');

@@ -4,6 +4,7 @@ import type {Dataset} from './dataset';
 import {gtfAttribute, type Interval} from './featureQueries';
 import {intervalFasta, locusString, type LocusPackage} from './locusPackage';
 import {exonId, type ViewerSession} from './session';
+import {catalogChromosomeKey} from './utrCatalog';
 
 const templateBase = import.meta.env.DEV ? '/dist/' : './';
 
@@ -143,11 +144,12 @@ export async function createLocusZip(options: {
   const requiredPas = new Set([clipped.session.selectedPas]);
   for (const track of clipped.session.tracks) if ('pas' in track) requiredPas.add(track.pas);
   const retainedPas = new Set(requiredPas);
+  const catalogChromosome = catalogChromosomeKey(locus.chr);
   if (bed !== undefined) {
     data.bed = bed.split(/\r?\n/).filter(line => {
       const [chr, start, end, id] = line.split('\t');
       const retain = requiredPas.has(id) && Boolean(id)
-        || chr === locus.chr && Number(start) < locus.end && Number(end) > locus.start;
+        || Boolean(chr) && catalogChromosomeKey(chr) === catalogChromosome && Number(start) < locus.end && Number(end) > locus.start;
       if (retain) retainedPas.add(id);
       return retain;
     }).join('\n') + '\n';
@@ -157,7 +159,7 @@ export async function createLocusZip(options: {
     data.pas = pas.split(/\r?\n/).filter((line, index) => {
       if (index === 0) return true;
       const [id, chr, , , peaks] = line.split('\t');
-      return retainedPas.has(id) || chr === locus.chr && peaks.split(',').map(Number)
+      return retainedPas.has(id) || Boolean(chr) && catalogChromosomeKey(chr) === catalogChromosome && peaks.split(',').map(Number)
         .some(position => position >= minimum - 20 && position <= maximum + 20);
     }).join('\n') + '\n';
     archive['data/pas.tsv'] = strToU8(data.pas);

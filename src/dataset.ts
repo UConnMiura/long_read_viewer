@@ -2,6 +2,7 @@ import type {ReferenceGenome} from 'igv';
 import type {ViewerSession} from './session';
 import {bgzfChunks, isBgzf} from './bgzf';
 import {gtfAttribute, parseGeneModel, type Exon, type Interval} from './featureQueries';
+import {readUtrFiles} from './utrCatalog';
 
 export type Assembly = 'hg38' | 'dm6';
 export type BamFiles = {bam: File; index: File};
@@ -36,6 +37,7 @@ export interface Dataset {
   samples: {bam: string | File; index: string | File; name: string; empty?: boolean}[];
   description: string;
   demo?: boolean;
+  localUtrs?: Awaited<ReturnType<typeof readUtrFiles>>;
   shared?: {session: ViewerSession; bed?: string; pas?: string; demoPas: boolean};
 }
 
@@ -216,6 +218,7 @@ function annotationWithLabels(text: string, field: string) {
 export async function customDataset(
   assembly: Assembly, bamFiles: BamFiles[], gtf: File | undefined, focus: string,
   featureLabelField = 'transcript_name',
+  utrFiles?: {bed: File; pas: File},
 ): Promise<Dataset> {
   const region = parseRegion(focus);
   if (!/^[A-Za-z_][\w.:-]*$/.test(featureLabelField)) {
@@ -227,6 +230,7 @@ export async function customDataset(
     throw new Error('One of the selected files is empty.');
   }
   if (!gtf && !region) throw new Error('Choose a GTF annotation or enter a chromosome interval.');
+  const localUtrs = utrFiles && await readUtrFiles(utrFiles.bed, utrFiles.pas);
 
   async function readAnnotation(file: File) {
     const compressed = /\.gz$/i.test(file.name);
@@ -239,6 +243,7 @@ export async function customDataset(
   }) : await readRegion(region!);
   const files = bamFiles.flatMap(({bam, index}) => [bam, index]);
   if (gtf) files.push(gtf);
+  if (utrFiles) files.push(utrFiles.bed, utrFiles.pas);
   const reference = assemblies[assembly];
   const samples = bamFiles.map(({bam, index}) => ({bam, index, name: bam.name.replace(/\.bam$/i, '')}));
   return {
@@ -248,6 +253,7 @@ export async function customDataset(
     region: Boolean(region),
     annotation: new File([annotationWithLabels(gene.text, featureLabelField) || '##format: gtf\n'],
       'gene.gtf', {type: 'text/plain'}),
+    localUtrs,
     featureLabelField,
     samples,
     description: `${reference.name} · ${samples.length === 1 ? bamFiles[0].bam.name : `${samples.length} BAMs`}`,
